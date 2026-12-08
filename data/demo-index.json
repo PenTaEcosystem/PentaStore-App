@@ -20,7 +20,7 @@
     {"id": "business", "name": "Penta Business", "type": "suite", "category": "Bộ doanh nghiệp", "developer": "PenTaEcosystem", "official": true,
      "summary": "ERP, chat khách hàng, chat nội bộ, bot AI, CRM thoại.",
      "description": "Bộ chuẩn PentaOS cho doanh nghiệp: ERPNext, Chatwoot, Mattermost, Bridge AI và CRM thoại. Chọn đúng phần công ty cần, dữ liệu mỗi công ty tách riêng.",
-     "repo": "https://github.com/PenTaEcosystem/PentaBusiness", "license": "MIT", "version": "26.12", "needs": "github", "permissions": ["Mạng", "Container"],
+     "repo": "https://github.com/PenTaEcosystem/PentaBusiness", "license": "MIT", "version": "26.12", "needs": "none", "permissions": ["Mạng", "Container"],
      "icon": "M4 21V5l8-3v19M12 9l8 3v9M2 21h20M7 8h2M7 12h2M7 16h2M15 14h2M15 18h2"},
     {"id": "learn", "name": "Penta Learn", "type": "suite", "category": "Học trực tuyến", "developer": "rage (ĐH Helsinki)", "experimental": true,
      "summary": "Hệ thống học trực tuyến dựa trên secret-project-331.",
