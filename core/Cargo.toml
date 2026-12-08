@@ -1,0 +1,20 @@
+[package]
+name = "penta-store-core"
+description = "Lõi Penta Store: đọc danh mục, kiểm chữ ký và SHA-256, cài và gỡ app trên PentaOS"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow = "1"
+base64 = "0.22"
+dirs = "5"
+ed25519-dalek = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+ureq = "2"
+
+[dev-dependencies]
+ed25519-dalek = { version = "2", features = ["rand_core"] }
+rand = "0.8"

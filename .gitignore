@@ -1,0 +1,5 @@
+target/
+*.old.exe
+.env
+*.key
+*.pem

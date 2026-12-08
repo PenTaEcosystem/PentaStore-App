@@ -1,0 +1,871 @@
+// Penta Store: giao diện đen trắng, mặc định theme sáng (PENTA_THEME=dark cho theme tối),
+// tự đổi bố cục theo độ rộng cửa sổ.
+// Rộng (máy tính): thanh bên trái. Hẹp (điện thoại, cửa sổ nhỏ): thanh tab dưới đáy.
+
+import { LineEdit, CheckBox, Palette } from "std-widgets.slint";
+
+export struct AppItem {
+    id: string,
+    name: string,
+    category: string,
+    developer: string,
+    summary: string,
+    description: string,
+    kind: string,
+    license: string,
+    version: string,
+    repo: string,
+    perms: string,
+    need-label: string,
+    icon: string,
+    readme: string,
+    readme-short: string,
+    stars: string,
+    topics: string,
+    github: bool,
+    linked: bool,
+    auto: bool,
+    release-tag: string,
+    release-date: string,
+    release-notes: string,
+    pushed: string,
+    action: string,
+    official: bool,
+    experimental: bool,
+    installed: bool,
+    installed-version: string,
+    has-update: bool,
+    busy: bool,
+    progress: float,
+}
+
+export struct Shelf { title: string, target: string, apps: [AppItem] }
+export struct Story { kicker: string, title: string, text: string, light: bool, app: AppItem }
+export struct NavItem { key: string, label: string, icon: string, count: int }
+export struct Part { name: string, note: string, on: bool, locked: bool }
+
+// Bảng màu đen trắng. "inv-*" là mảng đảo màu: nút chính, icon app chính thức, thẻ nổi bật, thông báo.
+export global T {
+    in-out property <bool> dark: false;
+    out property <color> bg: dark ? #000000 : #ffffff;
+    out property <color> side: dark ? #050505 : #f7f7f7;
+    out property <color> panel: dark ? #0c0c0c : #f5f5f5;
+    out property <color> sunk: dark ? #161616 : #ededed;
+    out property <color> hover: dark ? #141414 : #ececec;
+    out property <color> line: dark ? #262626 : #e3e3e3;
+    out property <color> divider: dark ? #1f1f1f : #ebebeb;
+    out property <color> strong-line: dark ? #333333 : #d4d4d4;
+    out property <color> ghost: dark ? #3a3a3a : #d4d4d4;
+    out property <color> fg: dark ? #ffffff : #000000;
+    out property <color> text2: dark ? #d4d4d4 : #262626;
+    out property <color> muted: dark ? #a3a3a3 : #525252;
+    out property <color> faint: dark ? #8a8a8a : #6b6b6b;
+    out property <color> hint: dark ? #6b6b6b : #8a8a8a;
+    out property <color> sel: dark ? #ffffff : #e6e6e6;
+    out property <color> sel-fg: dark ? #000000 : #000000;
+    out property <color> field: dark ? #0f0f0f : #f2f2f2;
+    out property <color> dialog: dark ? #0f0f0f : #ffffff;
+    out property <color> scrim: dark ? #000000c0 : #00000059;
+    out property <color> pill2: dark ? #1a1a1a : #efefef;
+    out property <color> pill2-hover: dark ? #222222 : #e2e2e2;
+    out property <color> inv-bg: dark ? #ffffff : #000000;
+    out property <color> inv-fg: dark ? #000000 : #ffffff;
+    out property <color> inv-hover: dark ? #e5e5e5 : #2b2b2b;
+    out property <color> inv-panel: dark ? #f0f0f0 : #1c1c1c;
+    out property <color> inv-muted: dark ? #555555 : #a3a3a3;
+    out property <color> inv-text: dark ? #444444 : #c4c4c4;
+    out property <color> inv-ghost: dark ? #bbbbbb : #444444;
+    out property <string> head: "Space Grotesk";
+}
+
+global L {
+    public pure function label(a: AppItem) -> string {
+        return a.action != "" ? a.action : a.has-update ? "Cập nhật" : a.installed ? "Mở" : "Cài";
+    }
+}
+
+component Icon inherits Path {
+    in property <string> d;
+    commands: d;
+    viewbox-width: 24;
+    viewbox-height: 24;
+    fill: transparent;
+    stroke: T.fg;
+    stroke-width: 1.5px;
+}
+
+component Pill inherits Rectangle {
+    in property <string> text;
+    in property <bool> primary: true;
+    // nút phụ đặt trên thẻ đảo màu
+    in property <bool> inverse: false;
+    in property <length> h: 32px;
+    callback clicked;
+    height: h;
+    min-width: 76px;
+    border-radius: self.height / 2;
+    background: primary ? (ta.has-hover ? T.inv-hover : T.inv-bg) : inverse ? (ta.has-hover ? T.fg.mix(T.bg, 0.8) : T.bg) : (ta.has-hover ? T.pill2-hover : T.pill2);
+    border-width: primary || !T.dark ? 0 : 1px;
+    border-color: T.strong-line;
+    accessible-role: button;
+    accessible-label: text;
+    accessible-action-default => { root.clicked(); }
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        Text { text: root.text; color: root.primary ? T.inv-fg : T.fg; font-weight: 700; font-size: 13px; vertical-alignment: center; horizontal-alignment: center; }
+    }
+    ta := TouchArea { clicked => { root.clicked(); } }
+}
+
+component Badge inherits Rectangle {
+    in property <string> text;
+    in property <bool> dashed;
+    height: 20px;
+    width: tx.preferred-width + 14px;
+    border-radius: 6px;
+    border-width: 1px;
+    border-color: dashed ? T.faint : T.fg;
+    tx := Text { text: root.text; font-size: 11px; font-weight: 600; color: root.dashed ? T.text2 : T.fg; }
+}
+
+component Bar inherits Rectangle {
+    in property <float> value;
+    height: 4px;
+    border-radius: 2px;
+    background: T.line;
+    clip: true;
+    Rectangle { x: 0; width: parent.width * root.value; background: T.fg; }
+}
+
+component AppIconBox inherits Rectangle {
+    in property <AppItem> app;
+    in property <length> size: 60px;
+    width: size;
+    height: size;
+    border-radius: size * 0.23;
+    background: app.official ? T.inv-bg : T.panel;
+    border-width: 1px;
+    border-color: app.official ? T.inv-bg : T.line;
+    Icon {
+        d: root.app.icon;
+        width: root.size * 0.5;
+        height: root.size * 0.5;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        stroke: root.app.official ? T.inv-fg : T.fg;
+        stroke-width: 1.3px;
+    }
+}
+
+component AppTile inherits VerticalLayout {
+    in property <AppItem> app;
+    callback open(string);
+    callback act(string);
+    width: 150px;
+    spacing: 8px;
+    alignment: start;
+    Rectangle {
+        height: 150px;
+        AppIconBox { app: root.app; size: 150px; }
+        TouchArea { clicked => { root.open(root.app.id); } }
+    }
+    Text { text: root.app.name; font-weight: 600; font-size: 14px; color: T.fg; overflow: elide; }
+    Text { text: root.app.category; font-size: 12px; color: T.faint; overflow: elide; }
+    if root.app.busy: Bar { value: root.app.progress; }
+    if !root.app.busy: HorizontalLayout {
+        alignment: start;
+        Pill { text: L.label(root.app); primary: !root.app.installed || root.app.has-update; h: 30px; clicked => { root.act(root.app.id); } }
+    }
+}
+
+component Row inherits Rectangle {
+    in property <AppItem> app;
+    callback open(string);
+    callback act(string);
+    height: 86px;
+    HorizontalLayout {
+        spacing: 14px;
+        padding-top: 12px;
+        padding-bottom: 12px;
+        Rectangle {
+            width: 60px;
+            AppIconBox { app: root.app; size: 60px; }
+            TouchArea { clicked => { root.open(root.app.id); } }
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 3px;
+            horizontal-stretch: 1;
+            Text { text: root.app.name; font-weight: 600; color: T.fg; overflow: elide; }
+            Text { text: root.app.category == "" ? root.app.developer : root.app.category + " · " + root.app.developer; font-size: 12px; color: T.muted; overflow: elide; }
+            HorizontalLayout {
+                spacing: 6px;
+                alignment: start;
+                if root.app.need-label != "": Badge { text: root.app.need-label; }
+                if root.app.experimental: Badge { text: "Thử nghiệm"; dashed: true; }
+                if root.app.linked: Badge { text: root.app.auto ? "Tự tìm thấy trên GitHub" : "Từ GitHub"; dashed: true; }
+                if root.app.release-tag != "": Text { text: root.app.release-tag; font-size: 11px; color: T.faint; vertical-alignment: center; }
+                if root.app.stars != "": Text { text: "★ " + root.app.stars; font-size: 11px; color: T.faint; vertical-alignment: center; }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 0;
+            if root.app.busy: Text { text: Math.round(root.app.progress * 100) + "%"; color: T.fg; font-weight: 600; }
+            if !root.app.busy: Pill { text: L.label(root.app); primary: !root.app.installed || root.app.has-update; h: 30px; clicked => { root.act(root.app.id); } }
+        }
+    }
+    Rectangle { y: parent.height - 1px; height: 1px; background: T.divider; }
+}
+
+component StoryCard inherits Rectangle {
+    in property <Story> story;
+    callback act(string);
+    callback open(string);
+    min-height: 400px;
+    border-radius: 20px;
+    background: story.light ? T.inv-bg : T.panel;
+    border-width: 1px;
+    border-color: story.light ? T.inv-bg : T.line;
+    VerticalLayout {
+        padding: 22px;
+        spacing: 14px;
+        Text { text: root.story.kicker; font-size: 12px; font-weight: 700; color: root.story.light ? T.inv-muted : T.faint; }
+        Text { text: root.story.title; font-family: T.head; font-size: 24px; font-weight: 700; wrap: word-wrap; color: root.story.light ? T.inv-fg : T.fg; }
+        Text { text: root.story.text; font-size: 13px; wrap: word-wrap; color: root.story.light ? T.inv-text : T.text2; }
+        Rectangle {
+            min-height: 140px;
+            Icon {
+                d: "M12 1l11 8-4.2 13.5H5.2L1 9z";
+                width: 150px; height: 150px;
+                x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2;
+                stroke: root.story.light ? T.inv-ghost : T.ghost; stroke-width: 1px;
+            }
+            Icon {
+                d: root.story.app.icon;
+                width: 70px; height: 70px;
+                x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2;
+                stroke: root.story.light ? T.inv-fg : T.fg; stroke-width: 1.2px;
+            }
+            TouchArea { clicked => { root.open(root.story.app.id); } }
+        }
+        Rectangle {
+            height: 72px;
+            border-radius: 14px;
+            background: root.story.light ? T.inv-panel : T.sunk;
+            HorizontalLayout {
+                padding: 12px;
+                spacing: 12px;
+                AppIconBox { app: root.story.app; size: 48px; }
+                VerticalLayout {
+                    alignment: center;
+                    Text { text: root.story.app.name; font-weight: 600; color: root.story.light ? T.inv-fg : T.fg; overflow: elide; }
+                    Text { text: root.story.app.category; font-size: 12px; color: root.story.light ? T.inv-muted : T.faint; overflow: elide; }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    Pill { text: L.label(root.story.app); primary: !root.story.light; inverse: root.story.light; clicked => { root.act(root.story.app.id); } }
+                }
+            }
+        }
+    }
+}
+
+component SectionTitle inherits HorizontalLayout {
+    in property <string> text;
+    in property <bool> more: true;
+    callback see-all;
+    Text { text: root.text; font-family: T.head; font-size: 20px; font-weight: 700; color: T.fg; vertical-alignment: center; }
+    Rectangle { }
+    if root.more: Rectangle {
+        width: 100px;
+        height: 32px;
+        Text { text: "Xem tất cả ›"; color: T.text2; horizontal-alignment: right; width: parent.width; }
+        TouchArea { clicked => { root.see-all(); } }
+    }
+}
+
+component SideButton inherits Rectangle {
+    in property <NavItem> item;
+    in property <bool> active;
+    callback go(string);
+    height: 40px;
+    border-radius: 10px;
+    background: active ? T.sel : (ta.has-hover ? T.hover : transparent);
+    accessible-role: button;
+    accessible-label: item.label;
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 10px;
+        VerticalLayout {
+            alignment: center;
+            Icon { d: root.item.icon; width: 18px; height: 18px; stroke: root.active ? T.sel-fg : T.text2; stroke-width: 1.6px; }
+        }
+        Text { text: root.item.label; vertical-alignment: center; color: root.active ? T.sel-fg : T.text2; font-weight: root.active ? 600 : 400; }
+        Rectangle { }
+        if root.item.count > 0: VerticalLayout {
+            alignment: center;
+            Rectangle {
+                height: 18px; width: 26px; border-radius: 9px; background: T.dark && !root.active ? T.inv-bg : #000000;
+                Text { text: root.item.count; font-size: 11px; font-weight: 700; color: T.dark && !root.active ? T.inv-fg : #ffffff; }
+            }
+        }
+    }
+    ta := TouchArea { clicked => { root.go(root.item.key); } }
+}
+
+component TabButton inherits Rectangle {
+    in property <NavItem> item;
+    in property <bool> active;
+    callback go(string);
+    accessible-role: button;
+    accessible-label: item.label;
+    VerticalLayout {
+        alignment: center;
+        spacing: 4px;
+        HorizontalLayout {
+            alignment: center;
+            Icon { d: root.item.icon; width: 24px; height: 24px; stroke: root.active ? T.fg : T.hint; stroke-width: 1.6px; }
+        }
+        Text { text: root.item.label; font-size: 11px; font-weight: 600; horizontal-alignment: center; color: root.active ? T.fg : T.hint; }
+    }
+    if root.item.count > 0: Rectangle {
+        x: parent.width / 2 + 6px; y: 6px; width: 18px; height: 16px; border-radius: 8px; background: T.inv-bg;
+        Text { text: root.item.count; font-size: 10px; font-weight: 700; color: T.inv-fg; }
+    }
+    TouchArea { clicked => { root.go(root.item.key); } }
+}
+
+export component AppWindow inherits Window {
+    title: "Penta Store";
+    preferred-width: 1280px;
+    preferred-height: 860px;
+    min-width: 360px;
+    min-height: 560px;
+    background: T.bg;
+    default-font-family: "Inter";
+    // Rust đặt theo PENTA_THEME; mặc định sáng
+    in property <bool> dark-theme: false;
+    init => { Palette.color-scheme = ColorScheme.light; }
+    changed dark-theme => {
+        T.dark = self.dark-theme;
+        Palette.color-scheme = self.dark-theme ? ColorScheme.dark : ColorScheme.light;
+    }
+    default-font-size: 14px;
+
+    in property <[NavItem]> nav;
+    in property <[NavItem]> tabs;
+    in property <[Story]> stories;
+    in property <[Shelf]> shelves;
+    in property <[NavItem]> categories;
+    in property <[AppItem]> rows;
+    in property <string> list-title;
+    in property <string> empty-text;
+    in property <AppItem> detail;
+    in property <[Part]> parts;
+    in property <[AppItem]> similar;
+    in property <string> view: "home";
+    in property <string> nav-key: "home";
+    in property <bool> logged-in;
+    in property <int> update-count;
+    in-out property <string> query;
+    in-out property <string> ask;
+    in property <bool> dlg-open;
+    in property <string> dlg-title;
+    in property <string> dlg-body;
+    in property <string> dlg-source;
+    in property <bool> dlg-confirm;
+    in property <string> dlg-ok;
+    in property <string> toast;
+
+    callback go(string);
+    callback open(string);
+    callback act(string);
+    callback search(string);
+    callback ask-ai(string);
+    callback toggle-login();
+    callback toggle-part(int);
+    callback update-all();
+    callback dlg-accept();
+    callback dlg-cancel();
+    callback open-url(string);
+    callback unlink(string);
+    callback refresh-now();
+    in property <string> sync-text;
+    in property <string> today;
+    in property <bool> syncing;
+
+    property <bool> narrow: self.width < 760px;
+    property <bool> readme-open: false;
+    // mở app khác hay đổi trang thì về đầu trang, README thu gọn lại
+    changed view => { main-scroll.content-y = 0; root.readme-open = false; }
+    changed detail => { if root.detail.id != last-detail { main-scroll.content-y = 0; root.readme-open = false; root.last-detail = root.detail.id; } }
+    property <string> last-detail;
+    property <length> pad: narrow ? 16px : 32px;
+    property <length> side: narrow ? 0px : 240px;
+
+    HorizontalLayout {
+        x: 0; y: 0; width: root.width; height: root.height;
+        // ---------- Thanh bên (máy tính) ----------
+        if !root.narrow: Rectangle {
+            width: 240px;
+            background: T.side;
+            Rectangle { x: parent.width - 1px; width: 1px; background: T.divider; }
+            VerticalLayout {
+                padding: 14px;
+                spacing: 4px;
+                HorizontalLayout {
+                    padding-left: 8px;
+                    padding-bottom: 12px;
+                    spacing: 10px;
+                    Icon { d: "M12 1.5l10.5 7.6-4 12.4H5.5l-4-12.4z"; width: 26px; height: 26px; stroke-width: 1.6px; }
+                    Text { text: "Penta Store"; font-family: T.head; font-size: 18px; font-weight: 700; color: T.fg; vertical-alignment: center; }
+                }
+                LineEdit {
+                    placeholder-text: "Tìm kiếm";
+                    text <=> root.query;
+                    edited(t) => { root.search(t); }
+                }
+                Rectangle { height: 8px; }
+                for n in root.nav: SideButton {
+                    item: n;
+                    active: root.nav-key == n.key;
+                    go(k) => { root.go(k); }
+                }
+                Rectangle { }
+                HorizontalLayout {
+                    padding-left: 8px;
+                    padding-right: 4px;
+                    padding-bottom: 8px;
+                    spacing: 8px;
+                    Text { text: root.sync-text; font-size: 11px; color: T.faint; wrap: word-wrap; vertical-alignment: center; horizontal-stretch: 1; }
+                    if !root.syncing: Rectangle {
+                        width: 64px;
+                        height: 26px;
+                        border-radius: 13px;
+                        border-width: 1px;
+                        border-color: T.line;
+                        background: rta.has-hover ? T.hover : transparent;
+                        Text { text: "Làm mới"; font-size: 11px; font-weight: 600; color: T.fg; }
+                        rta := TouchArea { clicked => { root.refresh-now(); } }
+                    }
+                }
+                Rectangle {
+                    height: 52px;
+                    border-radius: 12px;
+                    border-width: 1px;
+                    border-color: T.line;
+                    background: root.logged-in ? T.sunk : T.bg;
+                    HorizontalLayout {
+                        padding: 12px;
+                        VerticalLayout {
+                            alignment: center;
+                            Text { text: root.logged-in ? "PenTaEcosystem" : "Đăng nhập GitHub"; color: T.fg; font-size: 13px; }
+                            Text { text: root.logged-in ? "Đã đăng nhập" : "Không bắt buộc"; color: T.faint; font-size: 11px; }
+                        }
+                    }
+                    TouchArea { clicked => { root.toggle-login(); } }
+                }
+            }
+        }
+
+        // ---------- Nội dung ----------
+        VerticalLayout {
+            if root.narrow: VerticalLayout {
+                padding-left: root.pad;
+                padding-right: root.pad;
+                padding-top: 10px;
+                padding-bottom: 8px;
+                spacing: 10px;
+                HorizontalLayout {
+                    spacing: 10px;
+                    VerticalLayout { alignment: center; Icon { d: "M12 1.5l10.5 7.6-4 12.4H5.5l-4-12.4z"; width: 24px; height: 24px; stroke-width: 1.6px; } }
+                    Text { text: "Penta Store"; font-family: T.head; font-size: 18px; font-weight: 700; color: T.fg; vertical-alignment: center; }
+                }
+                LineEdit {
+                    placeholder-text: "Tìm app, agent, mô hình AI";
+                    text <=> root.query;
+                    edited(t) => { root.search(t); }
+                }
+            }
+
+            main-scroll := Flickable {
+                content-width: self.width;
+                content-height: page.preferred-height;
+                page := VerticalLayout {
+                    width: main-scroll.width;
+                    padding-left: root.pad;
+                    padding-right: root.pad;
+                    padding-top: root.narrow ? 8px : 28px;
+                    padding-bottom: root.narrow ? 170px : 130px;
+                    spacing: 28px;
+                    alignment: start;
+
+                    // ===== Khám phá =====
+                    if root.view == "home": VerticalLayout {
+                        spacing: 28px;
+                        VerticalLayout {
+                            spacing: 4px;
+                            Text { text: root.today; color: T.faint; font-size: 12px; font-weight: 600; }
+                            Text { text: "Khám phá"; font-family: T.head; font-size: root.narrow ? 28px : 34px; font-weight: 700; color: T.fg; }
+                        }
+                        if !root.narrow: HorizontalLayout {
+                            spacing: 18px;
+                            for s in root.stories: StoryCard { story: s; act(id) => { root.act(id); } open(id) => { root.open(id); } }
+                        }
+                        if root.narrow: VerticalLayout {
+                            spacing: 14px;
+                            for s in root.stories: StoryCard { story: s; act(id) => { root.act(id); } open(id) => { root.open(id); } }
+                        }
+                        for sh in root.shelves: VerticalLayout {
+                            spacing: 12px;
+                            Rectangle { height: 1px; background: T.divider; }
+                            SectionTitle { text: sh.title; see-all => { root.go(sh.target); } }
+                            Flickable {
+                                height: 250px;
+                                content-width: shelf-row.preferred-width;
+                                shelf-row := HorizontalLayout {
+                                    spacing: 16px;
+                                    alignment: start;
+                                    for a in sh.apps: AppTile { app: a; open(id) => { root.open(id); } act(id) => { root.act(id); } }
+                                }
+                            }
+                        }
+                        Rectangle { height: 1px; background: T.divider; }
+                        SectionTitle { text: "Danh mục"; more: false; }
+                        for c in root.categories: Rectangle {
+                            height: 64px;
+                            border-radius: 14px;
+                            border-width: 1px;
+                            border-color: T.line;
+                            background: cta.has-hover ? T.hover : T.panel;
+                            HorizontalLayout {
+                                padding-left: 16px;
+                                padding-right: 16px;
+                                spacing: 12px;
+                                VerticalLayout { alignment: center; Icon { d: c.icon; width: 24px; height: 24px; } }
+                                Text { text: c.label; font-size: 15px; font-weight: 600; color: T.fg; vertical-alignment: center; }
+                                Rectangle { }
+                                Text { text: c.count; color: T.faint; vertical-alignment: center; }
+                            }
+                            cta := TouchArea { clicked => { root.go(c.key); } }
+                        }
+                    }
+
+                    // ===== Danh sách =====
+                    if root.view == "list": VerticalLayout {
+                        spacing: 12px;
+                        Text { text: root.list-title; font-family: T.head; font-size: 30px; font-weight: 700; color: T.fg; wrap: word-wrap; }
+                        if root.nav-key == "linked" && root.query == "": HorizontalLayout {
+                            spacing: 12px;
+                            Text { text: "Store tự tìm repo mới của PenTaEcosystem trên GitHub và tự làm mới số sao, README, bản phát hành. " + root.sync-text + "."; color: T.muted; wrap: word-wrap; horizontal-stretch: 1; vertical-alignment: center; }
+                            if !root.syncing: Pill { text: "Làm mới"; primary: false; h: 34px; clicked => { root.refresh-now(); } }
+                        }
+                        if root.rows.length == 0: Text { text: root.empty-text; color: T.muted; wrap: word-wrap; }
+                        if root.nav-key == "updates" && root.update-count > 0: HorizontalLayout {
+                            alignment: start;
+                            Pill { text: "Cập nhật tất cả"; h: 40px; clicked => { root.update-all(); } }
+                        }
+                        for a in root.rows: Row { app: a; open(id) => { root.open(id); } act(id) => { root.act(id); } }
+                    }
+
+                    // ===== Chi tiết app =====
+                    if root.view == "detail": VerticalLayout {
+                        spacing: 22px;
+                        HorizontalLayout {
+                            alignment: start;
+                            Rectangle {
+                                width: 100px; height: 32px;
+                                Text { text: "‹ Quay lại"; color: T.text2; x: 0; }
+                                TouchArea { clicked => { root.go(root.nav-key); } }
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: 20px;
+                            VerticalLayout { alignment: start; AppIconBox { app: root.detail; size: root.narrow ? 96px : 128px; } }
+                            VerticalLayout {
+                                alignment: center;
+                                spacing: 6px;
+                                Text { text: root.detail.name; font-family: T.head; font-size: root.narrow ? 24px : 32px; font-weight: 700; color: T.fg; wrap: word-wrap; }
+                                Text { text: root.detail.developer; color: T.text2; font-weight: 600; }
+                                Text { text: root.detail.summary; color: T.muted; wrap: word-wrap; }
+                                HorizontalLayout {
+                                    spacing: 10px;
+                                    alignment: start;
+                                    if root.detail.busy: VerticalLayout {
+                                        width: 160px; spacing: 4px; alignment: center;
+                                        Bar { value: root.detail.progress; }
+                                        Text { text: "Đang xử lý… " + Math.round(root.detail.progress * 100) + "%"; font-size: 12px; color: T.fg; }
+                                    }
+                                    if !root.detail.busy: Pill { text: L.label(root.detail); h: 40px; primary: !root.detail.installed || root.detail.has-update; clicked => { root.act(root.detail.id); } }
+                                    if root.detail.need-label != "": VerticalLayout { alignment: center; Badge { text: root.detail.need-label; } }
+                                    if root.detail.experimental: VerticalLayout { alignment: center; Badge { text: "Thử nghiệm"; dashed: true; } }
+                                    if root.detail.github && root.detail.action != "Mở GitHub": Pill { text: "Xem trên GitHub"; primary: false; h: 40px; clicked => { root.open-url(root.detail.repo); } }
+                                    if root.detail.action == "Mở GitHub" && !root.detail.auto: Pill { text: "Bỏ khỏi Store"; primary: false; h: 40px; clicked => { root.unlink(root.detail.id); } }
+                                }
+                            }
+                        }
+                        Rectangle {
+                            height: 76px;
+                            border-width: 1px;
+                            border-color: T.line;
+                            border-radius: 12px;
+                            HorizontalLayout {
+                                for st in [
+                                    { k: "SAO GITHUB", v: root.detail.stars == "" ? "—" : root.detail.stars },
+                                    { k: "LOẠI", v: root.detail.kind },
+                                    { k: "PHIÊN BẢN", v: root.detail.version },
+                                    { k: "GIẤY PHÉP", v: root.detail.license },
+                                    { k: "ĐĂNG NHẬP", v: root.detail.need-label == "" ? "Không" : root.detail.need-label },
+                                ]: VerticalLayout {
+                                    alignment: center;
+                                    spacing: 4px;
+                                    Text { text: st.k; font-size: 10px; font-weight: 600; color: T.faint; horizontal-alignment: center; }
+                                    Text { text: st.v; font-size: root.narrow ? 12px : 16px; font-weight: 700; color: T.fg; horizontal-alignment: center; overflow: elide; }
+                                }
+                            }
+                        }
+                        if !root.detail.linked: Text { text: "Ảnh chụp màn hình"; font-family: T.head; font-size: 20px; font-weight: 700; color: T.fg; }
+                        if !root.detail.linked: Flickable {
+                            height: 220px;
+                            content-width: shots.preferred-width;
+                            shots := HorizontalLayout {
+                                spacing: 14px;
+                                for i in 3: Rectangle {
+                                    width: root.narrow ? 300px : 380px;
+                                    border-radius: 14px;
+                                    border-width: 1px;
+                                    border-color: T.line;
+                                    background: T.panel;
+                                    Icon { d: root.detail.icon; width: 40px; height: 40px; x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2 - 12px; stroke: T.hint; }
+                                    Text { text: "Ảnh chụp màn hình " + (i + 1); color: T.hint; font-size: 13px; y: parent.height / 2 + 24px; }
+                                }
+                            }
+                        }
+                        Text { text: "Có gì mới"; font-family: T.head; font-size: 20px; font-weight: 700; color: T.fg; }
+                        if !root.detail.linked: Text { text: "Phiên bản " + root.detail.version + (root.detail.installed ? "  ·  đang cài " + root.detail.installed-version : ""); color: T.faint; }
+                        if root.detail.release-tag != "": Rectangle {
+                            border-radius: 14px;
+                            border-width: 1px;
+                            border-color: T.line;
+                            background: T.panel;
+                            VerticalLayout {
+                                padding: 16px;
+                                spacing: 8px;
+                                HorizontalLayout {
+                                    spacing: 10px;
+                                    Text { text: "Bản phát hành " + root.detail.release-tag; font-weight: 700; color: T.fg; vertical-alignment: center; }
+                                    Text { text: root.detail.release-date; color: T.faint; font-size: 12px; vertical-alignment: center; }
+                                    Rectangle { }
+                                }
+                                if root.detail.release-notes != "": Text { text: root.detail.release-notes; color: T.text2; font-size: 13px; wrap: word-wrap; }
+                                if !root.detail.linked && root.detail.release-tag != root.detail.version && root.detail.release-tag != "v" + root.detail.version: Text {
+                                    text: "Bản trên GitHub mới hơn bản trong danh mục. Store chỉ cài bản đã được ký trong danh mục.";
+                                    color: T.faint; font-size: 12px; wrap: word-wrap;
+                                }
+                            }
+                        }
+                        if root.detail.release-tag == "" && root.detail.linked: Text { text: "Repo chưa có bản phát hành trên GitHub."; color: T.faint; }
+                        Text { text: "Giới thiệu"; font-family: T.head; font-size: 20px; font-weight: 700; color: T.fg; }
+                        Text { text: root.detail.description != "" ? root.detail.description : root.detail.summary; color: T.text2; wrap: word-wrap; }
+                        if root.detail.topics != "": Text { text: root.detail.topics; color: T.faint; font-size: 12px; wrap: word-wrap; }
+                        if root.detail.readme != "": VerticalLayout {
+                            spacing: 10px;
+                            HorizontalLayout {
+                                Text { text: "README"; font-family: T.head; font-size: 20px; font-weight: 700; color: T.fg; vertical-alignment: center; }
+                                Rectangle { }
+                                Rectangle {
+                                    width: 150px; height: 32px;
+                                    Text { text: "Đọc đầy đủ trên GitHub ›"; color: T.text2; horizontal-alignment: right; width: parent.width; }
+                                    TouchArea { clicked => { root.open-url(root.detail.repo); } }
+                                }
+                            }
+                            Rectangle {
+                                border-radius: 14px;
+                                border-width: 1px;
+                                border-color: T.line;
+                                background: T.panel;
+                                VerticalLayout {
+                                    padding: 18px;
+                                    spacing: 12px;
+                                    Text { text: root.readme-open ? root.detail.readme : root.detail.readme-short; color: T.text2; font-size: 13px; wrap: word-wrap; }
+                                    if root.detail.readme-short != root.detail.readme: HorizontalLayout {
+                                        alignment: start;
+                                        Pill { text: root.readme-open ? "Thu gọn" : "Xem toàn bộ README"; primary: false; h: 32px; clicked => { root.readme-open = !root.readme-open; } }
+                                    }
+                                }
+                            }
+                        }
+                        Text { text: "Quyền và an toàn"; font-family: T.head; font-size: 20px; font-weight: 700; color: T.fg; }
+                        Rectangle {
+                            border-radius: 14px;
+                            border-width: 1px;
+                            border-color: T.line;
+                            background: T.panel;
+                            VerticalLayout {
+                                padding: 16px;
+                                spacing: 10px;
+                                if !root.detail.linked: Text { text: "✓  Danh mục có chữ ký PentaOS, file tải về được so SHA-256"; color: T.fg; font-size: 13px; wrap: word-wrap; }
+                                if !root.detail.linked: Text { text: "✓  Mã nguồn mở, build từ CI của repo"; color: T.fg; font-size: 13px; wrap: word-wrap; }
+                                if !root.detail.linked: Text { text: "•  Quyền app cần: " + root.detail.perms; color: T.fg; font-size: 13px; wrap: word-wrap; }
+                                if !root.detail.linked: Text { text: "•  PentaAI luôn hỏi lại trước khi cài, kể cả ở chế độ Toàn quyền"; color: T.fg; font-size: 13px; wrap: word-wrap; }
+                                if root.detail.linked: Text { text: "!  App này anh tự thêm từ link GitHub, chưa nằm trong danh mục PentaOS: chưa được duyệt, chưa có chữ ký."; color: T.fg; font-size: 13px; wrap: word-wrap; }
+                                if root.detail.linked: Text { text: "•  Store chỉ lưu link và hiển thị README, không tự tải hay cài gì từ repo này."; color: T.fg; font-size: 13px; wrap: word-wrap; }
+                            }
+                        }
+                        if root.parts.length > 0: VerticalLayout {
+                            spacing: 8px;
+                            Text { text: "Chọn thành phần của bộ"; font-family: T.head; font-size: 20px; font-weight: 700; color: T.fg; }
+                            for p[i] in root.parts: Rectangle {
+                                height: 56px;
+                                border-radius: 10px;
+                                background: T.panel;
+                                HorizontalLayout {
+                                    padding-left: 12px;
+                                    padding-right: 12px;
+                                    spacing: 12px;
+                                    CheckBox { checked: p.on; enabled: !p.locked; toggled => { root.toggle-part(i); } }
+                                    VerticalLayout {
+                                        alignment: center;
+                                        Text { text: p.name; font-weight: 600; color: T.fg; }
+                                        Text { text: p.note; font-size: 12px; color: T.muted; }
+                                    }
+                                }
+                            }
+                        }
+                        Text { text: "Thông tin"; font-family: T.head; font-size: 20px; font-weight: 700; color: T.fg; }
+                        for f in [
+                            { k: "Nhà phát triển", v: root.detail.developer },
+                            { k: "Nguồn", v: root.detail.repo },
+                            { k: "Giấy phép", v: root.detail.license },
+                            { k: "Code mới nhất trên GitHub", v: root.detail.pushed == "" ? "—" : root.detail.pushed },
+                            { k: "Tương thích", v: root.detail.linked ? "Chưa rõ (chưa vào danh mục)" : "PentaOS x86_64" },
+                        ]: VerticalLayout {
+                            spacing: 2px;
+                            Text { text: f.k; font-size: 12px; color: T.faint; }
+                            Text { text: f.v; color: T.fg; wrap: word-wrap; }
+                            Rectangle { height: 1px; background: T.divider; }
+                        }
+                        Text { text: "Có thể anh cũng thích"; font-family: T.head; font-size: 20px; font-weight: 700; color: T.fg; }
+                        Flickable {
+                            height: 250px;
+                            content-width: sim-row.preferred-width;
+                            sim-row := HorizontalLayout {
+                                spacing: 16px;
+                                alignment: start;
+                                for a in root.similar: AppTile { app: a; open(id) => { root.open(id); } act(id) => { root.act(id); } }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ---------- Thanh tab dưới (điện thoại) ----------
+    if root.narrow: Rectangle {
+        y: root.height - 72px;
+        height: 72px;
+        background: T.bg;
+        Rectangle { height: 1px; y: 0; background: T.divider; }
+        HorizontalLayout {
+            padding-bottom: 6px;
+            for t in root.tabs: TabButton { item: t; active: root.nav-key == t.key; go(k) => { root.go(k); } }
+        }
+    }
+
+    // ---------- Thanh PentaAI ----------
+    Rectangle {
+        width: min(680px, root.width - root.side - 32px);
+        height: 56px;
+        x: root.side + (root.width - root.side - self.width) / 2;
+        y: root.height - self.height - (root.narrow ? 84px : 20px);
+        border-radius: 28px;
+        background: T.field;
+        border-width: 1px;
+        border-color: T.line;
+        drop-shadow-blur: T.dark ? 0 : 18px;
+        drop-shadow-color: #0000001f;
+        drop-shadow-offset-y: 4px;
+        if root.ask == "": Text {
+            x: 46px;
+            text: "Nói với PentaAI: “cài app ghi chú”";
+            color: T.hint;
+            vertical-alignment: center;
+        }
+        HorizontalLayout {
+            padding-left: 18px;
+            padding-right: 8px;
+            padding-top: 8px;
+            padding-bottom: 8px;
+            spacing: 10px;
+            VerticalLayout { alignment: center; Icon { d: "M12 1.5l10.5 7.6-4 12.4H5.5l-4-12.4z"; width: 18px; height: 18px; stroke-width: 2px; } }
+            TextInput {
+                text <=> root.ask;
+                color: T.fg;
+                vertical-alignment: center;
+                single-line: true;
+                horizontal-stretch: 1;
+                accessible-label: "Nhờ PentaAI";
+                accepted => { root.ask-ai(self.text); }
+            }
+            Pill { text: "Gửi"; h: 40px; width: 76px; horizontal-stretch: 0; clicked => { root.ask-ai(root.ask); } }
+        }
+    }
+
+    // ---------- Thông báo ----------
+    if root.toast != "": Rectangle {
+        x: root.width - self.width - 20px;
+        y: 20px;
+        width: min(360px, root.width - 40px);
+        height: toast-text.preferred-height + 24px;
+        border-radius: 12px;
+        background: T.inv-bg;
+        toast-text := Text { x: 16px; width: parent.width - 32px; text: root.toast; color: T.inv-fg; wrap: word-wrap; font-size: 13px; }
+    }
+
+    // ---------- Hộp thoại ----------
+    if root.dlg-open: Rectangle {
+        background: T.scrim;
+        TouchArea { }
+        Rectangle {
+            width: min(460px, root.width - 32px);
+            height: box.preferred-height;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            border-radius: 18px;
+            background: T.dialog;
+            border-width: 1px;
+            border-color: T.line;
+            drop-shadow-blur: T.dark ? 0 : 40px;
+            drop-shadow-color: #00000033;
+            box := VerticalLayout {
+                padding: 24px;
+                spacing: 14px;
+                Text { text: root.dlg-title; font-family: T.head; font-size: 20px; font-weight: 700; color: T.fg; wrap: word-wrap; }
+                Text { text: root.dlg-body; color: T.muted; wrap: word-wrap; }
+                if root.dlg-confirm: Rectangle {
+                    border-radius: 10px;
+                    background: T.panel;
+                    border-width: 1px;
+                    border-color: T.line;
+                    VerticalLayout {
+                        padding: 12px;
+                        spacing: 6px;
+                        Text { text: "Nguồn"; color: T.faint; font-size: 12px; }
+                        Text { text: root.dlg-source; color: T.fg; font-size: 13px; wrap: word-wrap; }
+                        Text { text: "✓ SHA-256 khớp  ·  ✓ Danh mục có chữ ký PentaOS"; color: T.fg; font-size: 13px; wrap: word-wrap; }
+                    }
+                }
+                HorizontalLayout {
+                    alignment: end;
+                    spacing: 10px;
+                    Pill { text: "Hủy"; primary: false; h: 42px; clicked => { root.dlg-cancel(); } }
+                    Pill { text: root.dlg-ok; h: 42px; clicked => { root.dlg-accept(); } }
+                }
+            }
+        }
+    }
+}

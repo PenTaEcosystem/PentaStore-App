@@ -1,0 +1,18 @@
+[package]
+name = "penta-store"
+description = "Penta Store: kho ứng dụng của PentaOS (giao diện Slint, chạy native trên Wayland)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+build = "build.rs"
+
+[dependencies]
+anyhow = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+penta-store-core = { path = "../core" }
+png = "0.17"
+serde_json = "1"
+slint = "1"
+
+[build-dependencies]
+slint-build = "1"
