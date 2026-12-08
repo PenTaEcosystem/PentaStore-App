@@ -362,7 +362,7 @@ fn linked_path() -> std::path::PathBuf {
 }
 
 /// Chính repo của Store: không tự liệt kê như một app.
-const STORE_REPO: &str = "PenTaEcosystem/PentaStore";
+const STORE_REPOS: [&str; 2] = ["PenTaEcosystem/PentaStore", "PenTaEcosystem/PentaStore-App"];
 
 /// Các tài khoản GitHub mà Store tự tìm app mới. Đổi bằng PENTA_STORE_OWNERS="A,B".
 fn owners() -> Vec<String> {
@@ -408,7 +408,7 @@ fn sync_github(weak: &Weak<AppWindow>, store: &Shared, token: Option<&str>, mode
     let mut discovered = Vec::new();
     let mut discovery_ok = true;
     for owner in owners() {
-        match github::list_owner_repos(&owner, token, mode, &[STORE_REPO]) {
+        match github::list_owner_repos(&owner, token, mode, &STORE_REPOS) {
             Ok(v) => discovered.extend(v),
             Err(e) => {
                 discovery_ok = false;
