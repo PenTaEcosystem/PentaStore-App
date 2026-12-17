@@ -2,7 +2,8 @@
 use crate::catalog::{Action, App};
 use anyhow::{bail, Context, Result};
 use std::net::{SocketAddr, TcpStream};
-use std::path::PathBuf;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
@@ -28,8 +29,26 @@ pub fn penta_suite() -> Option<PathBuf> {
     Some(home().join(".local/bin/penta-suite")).filter(|p| p.exists())
 }
 
-pub fn penta_frappe() -> Option<PathBuf> {
-    Some(home().join(".local/bin/penta-frappe")).filter(|p| p.exists())
+/// Bộ cài app Frappe, nhúng sẵn để máy nào có Store cũng cài được.
+const PENTA_FRAPPE: &str = include_str!("../scripts/penta-frappe");
+
+/// Đường dẫn `penta-frappe`; ghi bản nhúng ra nếu máy chưa có hoặc đang là bản khác.
+/// Symlink là bản người dùng tự trỏ tới nên giữ nguyên.
+fn penta_frappe(bin: &Path) -> Result<PathBuf> {
+    let path = bin.join("penta-frappe");
+    let linked = path.is_symlink() && path.exists();
+    if !linked && std::fs::read_to_string(&path).ok().as_deref() != Some(PENTA_FRAPPE) {
+        std::fs::create_dir_all(bin)?;
+        let tmp = bin.join(".penta-frappe.moi");
+        std::fs::write(&tmp, PENTA_FRAPPE)?;
+        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755))?;
+        std::fs::rename(&tmp, &path)?;
+    }
+    Ok(path)
+}
+
+fn frappe_bin() -> Result<PathBuf> {
+    penta_frappe(&home().join(".local/bin")).context("không ghi được ~/.local/bin/penta-frappe")
 }
 
 /// App đã cài vào máy chủ Frappe, mỗi dòng một app.
@@ -129,18 +148,18 @@ pub fn suite_add(parts: &[String], progress: impl Fn(String)) -> Result<()> {
 
 /// Clone mã về ~/Frappe/<app> rồi mở AI trong Konsole để deploy. Chặn tới khi đóng cửa sổ.
 pub fn frappe_add(app: &str, progress: impl Fn(String)) -> Result<()> {
-    let bin = penta_frappe().context("máy chưa có penta-frappe")?;
+    let bin = frappe_bin()?;
     run_in_konsole(bin, "Frappe", &format!("ai {app}"), ".cache/penta-frappe/progress", "~/.cache/penta-frappe/install.log", progress)
 }
 
 /// Gỡ app khỏi máy chủ Frappe, kèm image và bộ nhớ đệm. Store đã hỏi người dùng nên truyền --yes.
 pub fn frappe_remove(app: &str, progress: impl Fn(String)) -> Result<()> {
-    let bin = penta_frappe().context("máy chưa có penta-frappe")?;
+    let bin = frappe_bin()?;
     run_in_konsole(bin, "Frappe", &format!("remove {app} --yes"), ".cache/penta-frappe/progress", "~/.cache/penta-frappe/install.log", progress)
 }
 
 pub fn frappe_start() -> Result<()> {
-    konsole(penta_frappe().context("máy chưa có penta-frappe")?, "Frappe", "start", || {})
+    konsole(frappe_bin()?, "Frappe", "start", || {})
 }
 
 fn run_in_konsole(bin: PathBuf, title: &str, args: &str, file: &str, log: &str, progress: impl Fn(String)) -> Result<()> {
@@ -214,6 +233,33 @@ mod tests {
         assert!(!has_key("GEMINI_API_KEY=\nX=1", "GEMINI_API_KEY"));
         assert!(!has_key("", "GEMINI_API_KEY"));
         assert!(has_key("X=1\nGEMINI_API_KEY=abc", "GEMINI_API_KEY"));
+    }
+
+    #[test]
+    fn bo_cai_frappe_di_kem_store() {
+        let dir = std::env::temp_dir().join(format!("penta-frappe-test-{}", std::process::id()));
+        let path = penta_frappe(&dir).unwrap();
+        assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o755);
+        std::fs::write(&path, "bản cũ").unwrap();
+        penta_frappe(&dir).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), PENTA_FRAPPE);
+
+        // bản người dùng tự trỏ tới thì không ghi đè
+        let own = dir.join("cua-toi");
+        std::fs::write(&own, "của tôi").unwrap();
+        std::fs::remove_file(&path).unwrap();
+        std::os::unix::fs::symlink(&own, &path).unwrap();
+        penta_frappe(&dir).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "của tôi");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn bo_cai_biet_moi_app_frappe() {
+        for a in &crate::catalog::Kind::Frappe.catalog().apps {
+            let Action::Frappe { app, .. } = &a.action else { continue };
+            assert!(PENTA_FRAPPE.lines().any(|l| l.starts_with(&format!("{app}|"))), "{app}: penta-frappe không biết app này");
+        }
     }
 
     #[test]
