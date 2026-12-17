@@ -1,0 +1,526 @@
+// Giao diện chung cho Penta Store và Frappe Store. Rust chọn danh mục, tên và màu nhấn.
+import { LineEdit, ScrollView, Palette } from "std-widgets.slint";
+
+export struct AppItem {
+    id: string, name: string, developer: string, category: string,
+    summary: string, description: string, features: [string],
+    license: string, repo: string, site: string, requires: string,
+    stars: string, pushed: string,
+    icon: image, cover: image, has-cover: bool,
+    action: string, main: bool, installed: bool, note: string, experimental: bool, removable: bool
+}
+export struct Section { title: string, key: string, apps: [AppItem] }
+export struct NavItem { key: string, label: string, count: int }
+
+export global T {
+    in property <bool> dark: true;
+    in property <color> accent: dark ? #ffffff : #111111;
+    in property <color> on-accent: dark ? #000000 : #ffffff;
+    out property <color> bg: dark ? #0b0b0c : #ffffff;
+    out property <color> side: dark ? #111113 : #f6f6f7;
+    out property <color> card: dark ? #161618 : #ffffff;
+    out property <color> card-hover: dark ? #1d1d20 : #f7f7f8;
+    out property <color> line: dark ? #28282c : #e2e2e5;
+    out property <color> fg: dark ? #f4f4f5 : #111113;
+    out property <color> text2: dark ? #c9c9ce : #36363b;
+    out property <color> muted: dark ? #9c9ca3 : #64646b;
+    out property <color> soft: dark ? #232327 : #ececef;
+    out property <color> soft-hover: dark ? #2e2e33 : #e0e0e4;
+    out property <color> ok: dark ? #4ade80 : #15803d;
+}
+
+component Btn inherits Rectangle {
+    in property <string> text;
+    in property <bool> main: true;
+    in property <length> size: 34px;
+    callback clicked;
+    height: size;
+    min-width: 84px;
+    horizontal-stretch: 0;
+    border-radius: size / 2;
+    background: main ? (ta.has-hover ? T.accent.mix(T.bg, 0.86) : T.accent) : (ta.has-hover ? T.soft-hover : T.soft);
+    accessible-role: button;
+    accessible-label: text;
+    accessible-action-default => { root.clicked(); }
+    HorizontalLayout {
+        padding-left: 18px; padding-right: 18px;
+        Text { text: root.text; color: root.main ? T.on-accent : T.fg; font-weight: 600; font-size: 13px; horizontal-alignment: center; vertical-alignment: center; }
+    }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+component Tag inherits Rectangle {
+    in property <string> text;
+    in property <color> tone: T.muted;
+    height: 22px;
+    border-radius: 11px;
+    border-width: 1px;
+    border-color: tone.with-alpha(0.5);
+    horizontal-stretch: 0;
+    HorizontalLayout {
+        padding-left: 10px; padding-right: 10px;
+        Text { text: root.text; color: root.tone; font-size: 11px; font-weight: 600; vertical-alignment: center; }
+    }
+}
+
+// Ảnh bìa: ảnh chụp thật, hoặc icon lớn trên nền trơn khi app chưa có ảnh.
+component Cover inherits Rectangle {
+    in property <AppItem> app;
+    background: T.soft;
+    clip: true;
+    if root.app.has-cover: Image {
+        source: root.app.cover;
+        width: 100%; height: 100%;
+        image-fit: cover;
+        vertical-alignment: top;
+    }
+    if !root.app.has-cover: Image {
+        source: root.app.icon;
+        height: min(parent.height * 0.5, 128px); width: self.height;
+        image-fit: contain;
+    }
+}
+
+component Card inherits Rectangle {
+    in property <AppItem> app;
+    callback open(string);
+    callback act(string);
+    border-radius: 16px;
+    border-width: 1px;
+    border-color: T.line;
+    background: ta.has-hover ? T.card-hover : T.card;
+    clip: true;
+    accessible-role: button;
+    accessible-label: app.name;
+    accessible-action-default => { root.open(root.app.id); }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.open(root.app.id); } }
+    VerticalLayout {
+        Cover { app: root.app; height: 168px; }
+        VerticalLayout {
+            padding: 16px;
+            spacing: 12px;
+            HorizontalLayout {
+                spacing: 12px;
+                Image { source: root.app.icon; width: 48px; height: 48px; image-fit: contain; }
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 2px;
+                    horizontal-stretch: 1;
+                    Text { text: root.app.name; color: T.fg; font-size: 16px; font-weight: 700; overflow: elide; }
+                    Text { text: root.app.stars == "" ? root.app.category : root.app.category + "  ·  ★ " + root.app.stars; color: T.muted; font-size: 12px; overflow: elide; }
+                }
+            }
+            Text { text: root.app.summary; color: T.text2; font-size: 13px; wrap: word-wrap; overflow: elide; height: 38px; }
+            HorizontalLayout {
+                spacing: 10px;
+                Btn { text: root.app.action; main: root.app.main; clicked => { root.act(root.app.id); } }
+                Text { text: root.app.note; color: root.app.installed ? T.ok : T.muted; font-size: 12px; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+            }
+        }
+    }
+}
+
+component Grid inherits Rectangle {
+    in property <[AppItem]> apps;
+    callback open(string);
+    callback act(string);
+    property <length> gap: 18px;
+    property <length> card-h: 346px;
+    property <int> cols: max(1, floor((self.width + gap) / (272px + gap)));
+    property <int> rows: ceil(apps.length / cols);
+    property <length> card-w: (self.width - gap * (cols - 1)) / cols;
+    height: rows * card-h + max(0, rows - 1) * gap;
+    for app[i] in apps: Card {
+        app: app;
+        x: mod(i, root.cols) * (root.card-w + root.gap);
+        y: floor(i / root.cols) * (root.card-h + root.gap);
+        width: root.card-w;
+        height: root.card-h;
+        open(id) => { root.open(id); }
+        act(id) => { root.act(id); }
+    }
+}
+
+component Hero inherits Rectangle {
+    in property <[AppItem]> apps;
+    in property <bool> narrow;
+    callback open(string);
+    callback act(string);
+    property <int> at: 0;
+    property <AppItem> app: apps[at];
+    height: narrow ? 430px : 340px;
+    border-radius: 20px;
+    border-width: 1px;
+    border-color: T.line;
+    background: T.card;
+    clip: true;
+    TouchArea { mouse-cursor: pointer; clicked => { root.open(root.app.id); } }
+    Cover {
+        app: root.app;
+        x: root.narrow ? 0px : root.width * 0.42;
+        y: 0px;
+        width: root.width - self.x;
+        height: root.narrow ? 190px : root.height;
+    }
+    VerticalLayout {
+        x: 0px;
+        y: root.narrow ? 190px : 0px;
+        width: root.narrow ? root.width : root.width * 0.42;
+        height: root.height - self.y;
+        padding: root.narrow ? 20px : 30px;
+        spacing: 12px;
+        alignment: center;
+        HorizontalLayout {
+            spacing: 14px;
+            Image { source: root.app.icon; width: 60px; height: 60px; image-fit: contain; }
+            Text { text: root.app.name; color: T.fg; font-size: 28px; font-weight: 800; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+        }
+        Text { text: root.app.summary; color: T.text2; font-size: 15px; wrap: word-wrap; }
+        HorizontalLayout {
+            alignment: start;
+            spacing: 10px;
+            Btn { text: root.app.action; main: root.app.main; size: 38px; clicked => { root.act(root.app.id); } }
+            Btn { text: "Xem chi tiết"; main: false; size: 38px; clicked => { root.open(root.app.id); } }
+        }
+        HorizontalLayout {
+            alignment: start;
+            padding-top: 8px;
+            for a[i] in root.apps: Rectangle {
+                width: 32px; height: 20px;
+                accessible-role: button;
+                accessible-label: "Giới thiệu " + a.name;
+                accessible-action-default => { root.at = i; }
+                Rectangle { width: 24px; height: 4px; border-radius: 2px; background: i == root.at ? T.accent : T.soft-hover; }
+                TouchArea { mouse-cursor: pointer; clicked => { root.at = i; } }
+            }
+        }
+    }
+}
+
+component NavBtn inherits Rectangle {
+    in property <NavItem> item;
+    in property <bool> active;
+    callback go(string);
+    height: 38px;
+    border-radius: 10px;
+    background: active ? T.accent : ta.has-hover ? T.soft : transparent;
+    accessible-role: button;
+    accessible-label: item.label;
+    accessible-action-default => { root.go(root.item.key); }
+    HorizontalLayout {
+        padding-left: 12px; padding-right: 12px;
+        spacing: 8px;
+        Text { text: root.item.label; color: root.active ? T.on-accent : T.text2; font-weight: root.active ? 600 : 400; font-size: 14px; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+        Text { text: root.item.count; color: root.active ? T.on-accent : T.muted; font-size: 12px; vertical-alignment: center; }
+    }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.go(root.item.key); } }
+}
+
+component Info inherits VerticalLayout {
+    in property <string> label;
+    in property <string> value;
+    spacing: 3px;
+    Text { text: root.label; color: T.muted; font-size: 12px; }
+    Text { text: root.value; color: T.fg; font-size: 14px; wrap: word-wrap; }
+}
+
+component H2 inherits Text {
+    color: T.fg;
+    font-size: 20px;
+    font-weight: 700;
+}
+
+export component AppWindow inherits Window {
+    in property <string> store-name;
+    in property <string> tagline;
+    in property <string> other-name;
+    in property <image> store-icon;
+    in property <[NavItem]> nav;
+    in property <string> nav-key;
+    in property <[AppItem]> featured;
+    in property <[Section]> sections;
+    in property <string> empty-text;
+    in property <bool> in-detail;
+    in property <AppItem> detail;
+    in property <[image]> shots;
+    in property <[image]> thumbs;
+    in-out property <int> shot: 0;
+    in-out property <bool> zoom: false;
+    in property <[AppItem]> similar;
+    in property <string> toast;
+    in property <string> job;
+    in property <bool> dlg-open;
+    in property <string> dlg-title;
+    in property <string> dlg-body;
+    in property <string> dlg-ok;
+    in-out property <string> query;
+
+    callback go(string);
+    callback open(string);
+    callback back;
+    callback act(string);
+    callback uninstall(string);
+    callback search(string);
+    callback link(string);
+    callback other;
+    callback dlg-accept;
+    callback dlg-cancel;
+
+    title: store-name;
+    icon: store-icon;
+    preferred-width: 1280px; preferred-height: 860px;
+    min-width: 380px; min-height: 520px;
+    background: T.bg;
+    default-font-size: 14px;
+
+    property <bool> narrow: self.width < 820px;
+    property <length> pad: narrow ? 16px : 32px;
+
+    public function scroll-top() { page.content-y = 0px; }
+    public function scroll-to(y: float) { page.content-y = -y * 1px; }
+    public function set-dark(dark: bool) { Palette.color-scheme = dark ? ColorScheme.dark : ColorScheme.light; }
+
+    forward-focus: keys;
+    keys := FocusScope {
+        capture-key-pressed(e) => {
+            if (e.text == Key.Escape) {
+                if (root.zoom) { root.zoom = false; }
+                else if (root.dlg-open) { root.dlg-cancel(); }
+                else if (root.query != "") { root.query = ""; root.search(""); }
+                else if (root.in-detail) { root.back(); }
+                return accept;
+            }
+            if (root.zoom && e.text == Key.LeftArrow) { root.shot = max(0, root.shot - 1); return accept; }
+            if (root.zoom && e.text == Key.RightArrow) { root.shot = min(root.shots.length - 1, root.shot + 1); return accept; }
+            return reject;
+        }
+        HorizontalLayout {
+            x: 0px; y: 0px;
+            width: root.width; height: root.height;
+            // ---------- Thanh bên ----------
+            if !root.narrow: Rectangle {
+                width: 248px;
+                background: T.side;
+                Rectangle { x: parent.width - 1px; width: 1px; background: T.line; }
+                VerticalLayout {
+                    padding: 18px;
+                    spacing: 4px;
+                    HorizontalLayout {
+                        spacing: 12px;
+                        padding-bottom: 18px;
+                        Image { source: root.store-icon; width: 42px; height: 42px; image-fit: contain; }
+                        Text { text: root.store-name; color: T.fg; font-size: 19px; font-weight: 800; vertical-alignment: center; }
+                    }
+                    for n in root.nav: NavBtn { item: n; active: n.key == root.nav-key && root.query == ""; go(k) => { root.go(k); } }
+                    Rectangle { vertical-stretch: 1; }
+                    Btn { text: "Mở " + root.other-name; main: false; size: 38px; clicked => { root.other(); } }
+                }
+            }
+            VerticalLayout {
+                // ---------- Thanh trên ----------
+                Rectangle {
+                    height: root.narrow ? 112px : 68px;
+                    Rectangle { y: parent.height - 1px; height: 1px; background: T.line; }
+                    VerticalLayout {
+                        padding-left: root.pad; padding-right: root.pad;
+                        padding-top: 14px;
+                        spacing: 10px;
+                        alignment: start;
+                        HorizontalLayout {
+                            height: 40px;
+                            spacing: 10px;
+                            if root.narrow: Image { source: root.store-icon; width: 36px; image-fit: contain; }
+                            LineEdit {
+                                placeholder-text: "Tìm trong " + root.store-name;
+                                text <=> root.query;
+                                horizontal-stretch: 1;
+                                edited(t) => { root.search(t); }
+                            }
+                            if root.narrow: Btn { text: root.other-name; main: false; size: 40px; clicked => { root.other(); } }
+                        }
+                        if root.narrow: Flickable {
+                            height: 34px;
+                            content-width: chips.preferred-width;
+                            chips := HorizontalLayout {
+                                spacing: 8px;
+                                alignment: start;
+                                for n in root.nav: Btn { text: n.label; size: 34px; main: n.key == root.nav-key && root.query == ""; clicked => { root.go(n.key); } }
+                            }
+                        }
+                    }
+                }
+                // ---------- Nội dung ----------
+                page := ScrollView {
+                    vertical-stretch: 1;
+                    content-width: self.visible-width;
+                    content-height: body.preferred-height;
+                    body := VerticalLayout {
+                        width: page.visible-width;
+                        padding: root.pad;
+                        spacing: 34px;
+                        alignment: start;
+                        if !root.in-detail && root.nav-key == "home" && root.query == "": VerticalLayout {
+                            spacing: 18px;
+                            Text { text: root.tagline; color: T.fg; font-size: root.narrow ? 22px : 28px; font-weight: 800; wrap: word-wrap; }
+                            Hero { apps: root.featured; narrow: root.narrow; open(id) => { root.open(id); } act(id) => { root.act(id); } }
+                        }
+                        if !root.in-detail: VerticalLayout {
+                            spacing: 34px;
+                            for s in root.sections: VerticalLayout {
+                                spacing: 14px;
+                                H2 { text: s.title; }
+                                Grid { apps: s.apps; open(id) => { root.open(id); } act(id) => { root.act(id); } }
+                            }
+                            if root.sections.length == 0: Text { text: root.empty-text; color: T.muted; font-size: 15px; wrap: word-wrap; }
+                        }
+                        if root.in-detail: VerticalLayout {
+                            spacing: 28px;
+                            HorizontalLayout { alignment: start; Btn { text: "‹  Quay lại"; main: false; clicked => { root.back(); } } }
+                            HorizontalLayout {
+                                spacing: root.narrow ? 16px : 24px;
+                                VerticalLayout { alignment: start; Image { source: root.detail.icon; width: root.narrow ? 76px : 116px; height: self.width; image-fit: contain; } }
+                                VerticalLayout {
+                                    spacing: 10px;
+                                    alignment: center;
+                                    horizontal-stretch: 1;
+                                    Text { text: root.detail.name; color: T.fg; font-size: root.narrow ? 24px : 32px; font-weight: 800; wrap: word-wrap; }
+                                    Text { text: root.detail.summary; color: T.text2; font-size: 15px; wrap: word-wrap; }
+                                    HorizontalLayout {
+                                        alignment: start;
+                                        spacing: 8px;
+                                        Tag { text: root.detail.category; }
+                                        if root.detail.installed: Tag { text: root.detail.note; tone: T.ok; }
+                                        if root.detail.experimental: Tag { text: "Thử nghiệm"; }
+                                    }
+                                }
+                            }
+                            HorizontalLayout {
+                                alignment: start;
+                                spacing: 10px;
+                                Btn { text: root.detail.action; main: true; size: 40px; clicked => { root.act(root.detail.id); } }
+                                if root.detail.removable: Btn { text: "Gỡ cài đặt"; main: false; size: 40px; clicked => { root.uninstall(root.detail.id); } }
+                                if root.detail.site != "": Btn { text: "Trang chủ"; main: false; size: 40px; clicked => { root.link(root.detail.site); } }
+                                if root.detail.repo != "" && root.detail.action != "Xem trên GitHub": Btn { text: "GitHub"; main: false; size: 40px; clicked => { root.link(root.detail.repo); } }
+                            }
+                            if root.shots.length > 0: VerticalLayout {
+                                spacing: 12px;
+                                big := Rectangle {
+                                    height: min(self.width * 0.636, 680px);
+                                    border-radius: 16px;
+                                    border-width: 1px;
+                                    border-color: T.line;
+                                    background: T.soft;
+                                    clip: true;
+                                    Image { source: root.shots[root.shot]; width: 100%; height: 100%; image-fit: contain; }
+                                    TouchArea { mouse-cursor: pointer; clicked => { root.zoom = true; keys.focus(); } }
+                                }
+                                if root.shots.length > 1: HorizontalLayout {
+                                    alignment: start;
+                                    spacing: 10px;
+                                    for s[i] in root.thumbs: Rectangle {
+                                        width: min(132px, (big.width - 10px * (root.shots.length - 1)) / root.shots.length);
+                                        height: self.width * 0.62;
+                                        border-radius: 8px;
+                                        border-width: 2px;
+                                        border-color: i == root.shot ? T.accent : T.line;
+                                        clip: true;
+                                        accessible-role: button;
+                                        accessible-label: "Ảnh " + (i + 1);
+                                        accessible-action-default => { root.shot = i; }
+                                        Image { source: s; x: 2px; y: 2px; width: parent.width - 4px; height: parent.height - 4px; image-fit: cover; }
+                                        TouchArea { mouse-cursor: pointer; clicked => { root.shot = i; } }
+                                    }
+                                }
+                            }
+                            if root.shots.length == 0: Text { text: "App này chưa có ảnh chụp màn hình."; color: T.muted; }
+                            VerticalLayout {
+                                spacing: 12px;
+                                H2 { text: "Giới thiệu"; }
+                                Text { text: root.detail.description; color: T.text2; font-size: 15px; wrap: word-wrap; }
+                                for f in root.detail.features: HorizontalLayout {
+                                    spacing: 10px;
+                                    Text { text: "•"; color: T.muted; font-size: 15px; }
+                                    Text { text: f; color: T.text2; font-size: 15px; wrap: word-wrap; horizontal-stretch: 1; }
+                                }
+                            }
+                            VerticalLayout {
+                                spacing: 14px;
+                                H2 { text: "Thông tin"; }
+                                Info { label: "Nhà phát triển"; value: root.detail.developer; }
+                                Info { label: "Giấy phép"; value: root.detail.license; }
+                                if root.detail.requires != "": Info { label: "Cần có trước"; value: root.detail.requires; }
+                                if root.detail.pushed != "": Info { label: "Mã nguồn cập nhật lần cuối"; value: root.detail.pushed; }
+                                if root.detail.repo != "": Info { label: "Mã nguồn"; value: root.detail.repo; }
+                            }
+                            if root.similar.length > 0: VerticalLayout {
+                                spacing: 14px;
+                                H2 { text: "Cùng nhóm"; }
+                                Grid { apps: root.similar; open(id) => { root.open(id); } act(id) => { root.act(id); } }
+                            }
+                        }
+                    }
+                }
+                // ---------- Việc đang chạy ----------
+                if root.job != "": Rectangle {
+                    height: 44px;
+                    background: T.soft;
+                    Text { text: root.job; color: T.fg; x: root.pad; width: parent.width - 2 * root.pad; overflow: elide; }
+                }
+            }
+        }
+    }
+
+    // ---------- Xem ảnh lớn ----------
+    if root.zoom && root.shots.length > 0: Rectangle {
+        width: 100%; height: 100%;
+        background: #000000e6;
+        TouchArea { clicked => { root.zoom = false; } }
+        Image { source: root.shots[root.shot]; x: 24px; y: 24px; width: parent.width - 48px; height: parent.height - 108px; image-fit: contain; }
+        HorizontalLayout {
+            y: parent.height - 64px;
+            height: 40px;
+            alignment: center;
+            spacing: 12px;
+            if root.shot > 0: Btn { text: "‹ Trước"; main: false; size: 40px; clicked => { root.shot -= 1; } }
+            Btn { text: "Đóng"; main: false; size: 40px; clicked => { root.zoom = false; } }
+            if root.shot < root.shots.length - 1: Btn { text: "Sau ›"; main: false; size: 40px; clicked => { root.shot += 1; } }
+        }
+    }
+
+    // ---------- Hỏi trước khi cài ----------
+    if root.dlg-open: Rectangle {
+        width: 100%; height: 100%;
+        background: #000000a0;
+        TouchArea { }
+        Rectangle {
+            width: min(460px, parent.width - 32px);
+            height: dl.preferred-height;
+            border-radius: 18px;
+            border-width: 1px;
+            border-color: T.line;
+            background: T.card;
+            dl := VerticalLayout {
+                padding: 24px;
+                spacing: 14px;
+                Text { text: root.dlg-title; color: T.fg; font-size: 20px; font-weight: 700; wrap: word-wrap; }
+                Text { text: root.dlg-body; color: T.text2; wrap: word-wrap; }
+                HorizontalLayout {
+                    alignment: end;
+                    spacing: 10px;
+                    padding-top: 6px;
+                    Btn { text: "Thôi"; main: false; size: 38px; clicked => { root.dlg-cancel(); } }
+                    Btn { text: root.dlg-ok; size: 38px; clicked => { root.dlg-accept(); } }
+                }
+            }
+        }
+    }
+
+    if root.toast != "": Rectangle {
+        y: parent.height - self.height - 28px;
+        width: min(tt.preferred-width + 40px, parent.width - 32px);
+        height: tt.preferred-height + 24px;
+        border-radius: 14px;
+        background: T.fg;
+        tt := Text { text: root.toast; color: T.bg; width: min(self.preferred-width, root.width - 72px); wrap: word-wrap; horizontal-alignment: center; vertical-alignment: center; }
+    }
+}

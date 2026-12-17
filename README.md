@@ -1,48 +1,52 @@
-# Penta Store App
+# Penta Store và Frappe Store
 
-Ứng dụng Penta Store của PentaOS: kho app chạy native (Rust + [Slint](https://slint.dev)), giao diện đen trắng, theme sáng mặc định.
+Hai kho ứng dụng của PentaOS, chạy native bằng Rust + [Slint](https://slint.dev), dùng chung một mã nguồn:
 
-Danh mục, schema và mẫu `penta.toml` nằm ở repo [PentaStore](https://github.com/PenTaEcosystem/PentaStore). Repo này chỉ chứa ứng dụng.
-
-## Tính năng
-
-- Danh mục app có chữ ký ed25519, file tải về được so SHA-256.
-- Tự đồng bộ với GitHub:
-  - tự tìm repo mới của PenTaEcosystem;
-  - tự làm mới tên, mô tả, số sao, README và bản phát hành mới nhất;
-  - dùng ETag nên mỗi lần làm mới chỉ tải phần đã đổi;
-  - có nút "Làm mới".
-- Dán link repo GitHub vào ô tìm kiếm để xem và thêm app chưa có trong danh mục.
-- Tìm kiếm không dấu, ưu tiên đúng tên sản phẩm.
-- Tự đổi bố cục: thanh bên trên máy tính, thanh tab dưới trên màn hình hẹp.
+| Ứng dụng | Lệnh | Nội dung |
+| --- | --- | --- |
+| **Penta Store** | `penta-store` | App của hệ sinh thái Penta |
+| **Frappe Store** | `penta-store --frappe` | App mã nguồn mở trên nền Frappe: ERPNext, Frappe HR, CRM, Helpdesk… |
 
 ## Chạy
 
 ```sh
-cargo run --release
+cargo run --release              # Penta Store
+cargo run --release -- --frappe  # Frappe Store
+cargo test
 ```
 
-Chưa cấu hình gì thì app dùng danh mục mẫu `data/demo-index.json`, và việc cài chỉ là mô phỏng.
+## Thêm một app
+
+1. Thêm một mục vào `catalog/penta.json` hoặc `catalog/frappe.json`.
+2. Đặt icon vuông tại `assets/icons/<id>.png` (256 px).
+3. Đặt ảnh chụp tại `assets/shots/<id>-1.jpg`, `-2.jpg`… (rộng 1280 px) và ảnh bìa `assets/shots/<id>-thumb.jpg` (rộng 640 px).
+
+Icon và ảnh được nhúng vào file chạy khi dựng. `cargo test` báo lỗi nếu thiếu icon, hoặc app Frappe thiếu ảnh.
+
+Trường `action` quyết định nút chính:
+
+| `kind` | Ý nghĩa |
+| --- | --- |
+| `desktop` | App có file `<id>.desktop` trên máy: mở được ngay. Chưa có thì mở trang tải về |
+| `suite` | Thành phần của Penta Business: cài bằng `penta-suite`, nhận biết đang chạy hay đang dừng qua cổng trong `url` |
+| `frappe` | App chạy trên máy chủ Frappe dùng chung: `penta-frappe ai <app>` clone mã về `~/Frappe/<app>` rồi mở AI để deploy |
+| `link` | Chưa cài tự động được: mở trang GitHub |
+
+## Tự cập nhật thông tin
+
+Số sao và ngày cập nhật lấy từ API GitHub, nhớ lại 6 giờ. Penta Store còn tự hiện repo mới của PenTaEcosystem; gắn topic `penta-store-hide` cho repo nào không muốn hiện.
 
 ## Biến môi trường
 
 | Biến | Ý nghĩa |
 | --- | --- |
-| `PENTA_STORE_INDEX`, `PENTA_STORE_PUBKEY` | URL `index.json` và khóa ed25519 (hex) của danh mục thật |
-| `PENTA_STORE_REAL=1` | Cài thật (chỉ trên Linux) |
-| `PENTA_STORE_OWNERS` | Các tài khoản GitHub để tự tìm repo, cách nhau bằng dấu phẩy. Mặc định `PenTaEcosystem` |
-| `PENTA_STORE_REFRESH_MIN` | Số phút giữa hai lần làm mới. Mặc định 30, hoặc 180 khi không đăng nhập GitHub |
+| `PENTA_THEME=light` | Nền sáng (mặc định nền tối) |
 | `PENTA_STORE_OFFLINE=1` | Không gọi GitHub |
-| `PENTA_THEME=dark` | Dùng theme tối |
-| `GITHUB_TOKEN` / `GH_TOKEN` | Token GitHub. Nếu không có, app dùng `gh auth token`. Cần token để đọc repo riêng và để mỗi lần kiểm tra không tốn lượt gọi API |
+| `PENTA_SNAPSHOT=ra.png` | Chụp giao diện rồi thoát, xem thêm trong `src/main.rs` |
 
-Muốn một repo không hiện trong Store thì gắn topic `penta-store-hide` cho repo đó.
+## Nguồn ảnh
 
-## Cấu trúc
-
-- `core/`: thư viện `penta-store-core`, gồm danh mục, chữ ký, cài đặt và GitHub API (kèm bộ đệm ETag).
-- `ui/`: ứng dụng `penta-store` dùng Slint.
-- `data/`: danh mục mẫu.
+Logo và ảnh chụp app Frappe lấy từ repo chính thức của từng dự án, thuộc về tác giả của chúng. Dự án này không phải sản phẩm của Frappe Technologies. Icon Webshop, PentaMath, pentaTTS và PentaAutoCLI do PentaOS vẽ. Ảnh PentaFlow và PentaStudio chụp giao diện thật với dữ liệu mẫu.
 
 ## Giấy phép
 
