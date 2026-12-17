@@ -88,7 +88,7 @@ impl Store {
             (Action::Suite { .. } | Action::Frappe { .. }, Status::Stopped) => ("Khởi động", false, "Đã cài, đang dừng"),
             (Action::Suite { .. }, Status::Update) => ("Cập nhật", true, "Có bản mới"),
             (Action::Suite { .. }, _) if system::penta_suite().is_some() => ("Cài đặt", true, ""),
-            (Action::Frappe { .. }, _) if system::penta_frappe().is_some() => ("Cài đặt", true, ""),
+            (Action::Frappe { .. }, _) => ("Cài đặt", true, ""),
             _ => ("Xem trên GitHub", false, ""),
         }
     }
@@ -298,7 +298,7 @@ fn act(ui: &AppWindow, s: &mut Store, id: &str) {
             });
             render(ui, s);
         }
-        Action::Frappe { app: key, .. } if system::penta_frappe().is_some() => {
+        Action::Frappe { app: key, .. } => {
             if s.job_running {
                 toast(ui, s, "Đang có một việc chạy. Chờ xong rồi thử lại.");
                 return;

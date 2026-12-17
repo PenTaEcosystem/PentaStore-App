@@ -1,0 +1,347 @@
+#!/usr/bin/env bash
+# Đi kèm Frappe Store: Store tự ghi file này vào ~/.local/bin và cập nhật theo bản Store. Sửa tại scripts/penta-frappe trong repo.
+# PentaOS: một máy chủ Frappe dùng chung, cài app nào thì thêm app đó vào. Frappe Store gọi lệnh này khi bấm Cài đặt.
+#   penta-frappe list            các app cài được
+#   penta-frappe ai crm          clone mã về ~/Frappe/crm rồi mở AI tại đó để deploy (nút Cài đặt gọi lệnh này)
+#   penta-frappe add crm         deploy từ mã trong ~/Frappe (lần đầu dựng luôn máy chủ); app cần kèm thì tự cài
+#   penta-frappe status          đã cài gì, máy chủ có chạy không
+#   penta-frappe start | stop
+#   penta-frappe remove crm      gỡ app, dữ liệu của nó, image và bộ nhớ đệm; gỡ app cuối thì dọn cả máy chủ
+#   penta-frappe remove all      gỡ tất cả. Trước khi gỡ luôn sao lưu dữ liệu vào ~/Frappe/_sao-luu. Thêm --yes để không hỏi lại
+#   penta-frappe password        tài khoản đăng nhập
+# Chạy lại "add" được nhiều lần, dữ liệu giữ nguyên. Tiến độ ghi vào ~/.cache/penta-frappe/progress ("phần trăm|việc đang làm").
+set -Eeuo pipefail
+export PATH="$HOME/.local/bin:$PATH"                 # AI gọi lại lệnh này theo tên
+
+NAME="${PENTA_FRAPPE_NAME:-penta-frappe}"            # đổi tên + cổng để dựng máy chủ thử tách hẳn bản thật
+PORT="${PENTA_FRAPPE_PORT:-8090}"
+DIR="$HOME/.local/share/penta/${NAME#penta-}"        # compose.yaml, Dockerfile, danh sách app đã cài
+CONF="$HOME/.config/penta/${NAME#penta-}"            # mật khẩu: chỉ nằm trên máy này
+CACHE="$HOME/.cache/$NAME"
+SRC="${PENTA_FRAPPE_SRC:-$HOME/Frappe}"               # mã nguồn clone về, mỗi app một thư mục
+PROG="$CACHE/progress"; LOG="$CACHE/install.log"
+ENVF="$CONF/secrets.env"; DONE="$DIR/installed"; LIST="$DIR/apps"
+BASE="${PENTA_FRAPPE_BASE:-frappe/erpnext:v16.63.0}"                       # đã có Frappe 16 + ERPNext
+SITE=frontend
+URL="http://localhost:$PORT"
+
+# id | tên thư mục app | nhánh | repo | app cần có trước
+APPS="
+framework|frappe|-|-|
+erpnext|erpnext|-|-|
+hrms|hrms|version-16|https://github.com/frappe/hrms|erpnext
+lending|lending|version-16|https://github.com/frappe/lending|erpnext
+crm|crm|version-16|https://github.com/frappe/crm|
+telephony|telephony|develop|https://github.com/frappe/telephony|
+helpdesk|helpdesk|version-16|https://github.com/frappe/helpdesk|telephony
+payments|payments|version-16|https://github.com/frappe/payments|
+webshop|webshop|version-16|https://github.com/frappe/webshop|erpnext payments
+suite|suite|develop|https://github.com/frappe/suite|
+raven|raven|main|https://github.com/The-Commit-Company/raven|
+gameplan|gameplan|main|https://github.com/frappe/gameplan|
+wiki|wiki|develop|https://github.com/frappe/wiki|
+lms|lms|version-16|https://github.com/frappe/lms|payments
+education|education|version-16|https://github.com/frappe/education|erpnext
+marley|healthcare|version-16|https://github.com/earthians/marley|erpnext
+builder|builder|master|https://github.com/frappe/builder|
+insights|insights|main|https://github.com/frappe/insights|
+print-designer|print_designer|main|https://github.com/frappe/print_designer|
+"
+row()   { grep -m1 "^$1|" <<<"$APPS"; }
+field() { row "$1" | cut -d'|' -f"$2"; }
+has()   { [ -f "$1" ] && grep -qxF -- "$2" "$1"; }
+
+CMD="${1:-}"; APP="${2:-}"
+if [ -z "${PENTA_FRAPPE_NG:-}" ] && [ -S /var/run/docker.sock ] && ! docker info >/dev/null 2>&1 \
+   && getent group docker | grep -qw "$USER" && ! id -nG | grep -qw docker; then
+    export PENTA_FRAPPE_NG=1                         # vừa được thêm vào nhóm docker, chưa đăng nhập lại
+    { printf 'exec'; printf ' %q' "$(readlink -f "$0")" "$@"; echo; } | newgrp docker
+    exit $?
+fi
+DC() { docker compose -p "$NAME" -f "$DIR/compose.yaml" --env-file "$ENVF" "$@"; }
+bench() { DC exec -T backend bench --site "$SITE" "$@"; }
+up_http() { curl -fsS -m 5 -o /dev/null "$URL/api/method/ping" 2>/dev/null; }
+
+case "$CMD" in
+    list) cut -d'|' -f1 <<<"$APPS" | grep . ; exit ;;
+    status)
+        [ -s "$DONE" ] || { echo "chưa cài"; exit 1; }
+        echo "đã cài: $(paste -sd' ' "$DONE")"; up_http && echo "đang chạy: $URL" || echo "đang dừng"; exit ;;
+    password)
+        [ -f "$ENVF" ] || { echo "chưa cài"; exit 1; }
+        echo "Địa chỉ:   $URL"; echo "Tài khoản: Administrator"; echo "Mật khẩu:  $(sed -n 's/^ADMIN_PASSWORD=//p' "$ENVF")"; exit ;;
+    start|stop)
+        [ -s "$DONE" ] || { echo "chưa cài"; exit 1; }
+        if [ "$CMD" = start ]; then DC up -d; else DC stop; fi; exit ;;
+    add|ai) row "$APP" >/dev/null || { echo "Không có app '$APP'. Xem: penta-frappe list"; exit 2; } ;;
+    remove) [ "$APP" = all ] || row "$APP" >/dev/null || { echo "Không có app '$APP'. Xem: penta-frappe list"; exit 2; } ;;
+    *) sed -n '3,12p' "$0"; exit 2 ;;
+esac
+
+# ---------- cài và gỡ ----------
+mkdir -p "$CACHE" "$DIR" "$CONF"; chmod 700 "$CONF"
+exec 9>"$CACHE/lock"; flock -n 9 || { echo "Đang có một lần cài khác chạy."; exit 1; }
+exec > >(tee -a "$LOG") 2>&1
+step() { echo "$1|$2" > "$PROG"; printf '\n\033[1m== [%s%%] %s\033[0m\n' "$1" "$2"; }
+fail() { trap - ERR; echo "err|$1" > "$PROG"; printf '\n\033[31mLỗi: %s\033[0m\nXem nhật ký: %s\n' "$1" "$LOG"; exit 1; }
+trap 'fail "bước \"$(cut -d"|" -f2 "$PROG" 2>/dev/null)\" không chạy được (dòng $LINENO)"' ERR
+echo "==== $(date) $NAME $CMD $APP"
+
+# mỗi app một lớp: thêm app mới thì các lớp cũ lấy lại từ bộ nhớ đệm, không dựng lại
+write_dockerfile() {
+    {
+        echo "# syntax=docker/dockerfile:1"; echo "FROM $BASE"
+        echo 'ENV PATH="/home/frappe/.nvm/current/bin:${PATH}"'
+        echo 'WORKDIR /home/frappe/frappe-bench'
+        echo 'RUN ln -sfn /home/frappe/frappe-bench/assets sites/assets && ls -1 apps > sites/apps.txt'
+        while read -r a; do
+            d=$(field "$a" 2)
+            echo "RUN --mount=type=bind,from=penta-frappe-src,source=$a,target=/src/$d git config --global --add safe.directory '*' \\"
+            echo " && bench get-app --skip-assets file:///src/$d \\"
+            echo " && ls -1 apps > sites/apps.txt && bench build --app $d --production \\"
+            echo " && find apps/$d -name node_modules -prune -exec rm -rf {} + && rm -rf /home/frappe/.cache apps/$d/.git"
+        done < "$1"
+    } > "$DIR/Dockerfile"
+}
+build_image() {
+    docker build --progress plain --build-context "penta-frappe-src=$SRC" -t "$NAME:moi" "$DIR"
+    docker tag "$NAME:moi" "$NAME:latest"; docker rmi "$NAME:moi" >/dev/null
+}
+# các app phải có trước app $1, rồi tới chính nó
+NEED=()
+plan() { local d; for d in $(field "$1" 5); do plan "$d"; done; [[ " ${NEED[*]-} " == *" $1 "* ]] || NEED+=("$1"); }
+
+# xoá bộ nhớ đệm dựng của Docker. $1=tất cả: mọi lớp Frappe và lớp nền của chúng; $1=<thư mục app>: lớp của app đó và các lớp chồng trên nó.
+# Chỉ xoá theo từng mã, không đụng bộ nhớ đệm của dự án khác (lớp còn được dùng thì Docker tự giữ lại).
+drop_cache() {
+    local ids id left before=-1
+    ids=$(docker buildx du --verbose 2>/dev/null | python3 -c '
+import re, sys
+want, par, desc = sys.argv[1], {}, {}
+for b in re.split(r"\n(?=ID:)", sys.stdin.read()):
+    m = re.match(r"ID:\s*(\S+)", b)
+    if not m: continue
+    p = re.search(r"^Parents?:(.*(?:\n - .*)*)", b, re.M); d = re.search(r"^Description:(.*)", b, re.M)
+    par[m[1]] = re.findall(r"[a-z0-9]{20,}", p[1]) if p else []
+    desc[m[1]] = d[1].strip() if d else ""
+hit = {i for i in par if re.search(r"frappe" if want == "all" else r"file:///src/%s\b" % re.escape(want), desc[i])}
+todo = list(hit)
+while todo:
+    x = todo.pop()
+    kids = [k for k in par if x in par[k]]
+    # gỡ hết: lớp nền + lớp trung gian không tên; gỡ một app: các lớp chồng trên nó
+    for n in (par[x] + [k for k in kids if not desc[k]] if want == "all" else kids):
+        if n in par and n not in hit: hit.add(n); todo.append(n)
+print(*sorted(hit), sep="\n")' "$1")
+    while [ -n "$ids" ]; do                  # lớp trên phải đi trước nên xoá nhiều lượt, tới khi không bớt được nữa
+        left=$(docker buildx du --verbose 2>/dev/null | awk '/^ID:/{print $2}' | grep -xF -- "$ids" || true)
+        [ -n "$left" ] && [ "$(wc -l <<<"$left")" != "$before" ] || break
+        before=$(wc -l <<<"$left")
+        for id in $left; do docker builder prune -af --filter "id=$id" >/dev/null 2>&1 || true; done
+    done
+}
+
+# xoá mã đã clone, trừ khi trong đó có phần tự sửa
+drop_src() {
+    local d="$SRC/$1"
+    [ -d "$d/.git" ] || return 0
+    if [ -n "$(git -C "$d" status --porcelain)$(git -C "$d" log --oneline '@{u}..' 2>&1)$(git -C "$d" stash list)" ]; then
+        echo "Giữ lại $d vì có phần bạn đã sửa."
+    else rm -rf "$d"; fi
+}
+
+backup() {
+    local to="$SRC/_sao-luu/$(date +%Y%m%d-%H%M%S)"
+    step 10 "Sao lưu dữ liệu"
+    DC up -d backend
+    DC exec -T backend test -f "sites/$SITE/penta-ok" || { echo "Chưa có dữ liệu để sao lưu."; return 0; }
+    DC exec -T backend rm -rf /tmp/penta-bk
+    bench backup --with-files --backup-path /tmp/penta-bk
+    (umask 077; mkdir -p "$to"); DC cp backend:/tmp/penta-bk/. "$to"
+    [ -n "$(ls -A "$to")" ] || fail "không sao lưu được nên chưa gỡ gì"
+    echo "Đã sao lưu vào $to"
+}
+
+remove_all() {
+    if [ -f "$DIR/compose.yaml" ] && [ -f "$ENVF" ]; then
+        if docker image inspect "$NAME:latest" >/dev/null 2>&1 && docker volume inspect "${NAME}_sites" >/dev/null 2>&1; then backup; fi
+        step 50 "Dừng và xoá máy chủ Frappe"
+        DC down -v --remove-orphans
+    fi
+    step 70 "Xoá image"
+    for i in "$NAME:moi" "$NAME:latest" "$BASE" mariadb:11.8 redis:8.6-alpine; do docker rmi "$i" >/dev/null 2>&1 || true; done   # image app khác đang dùng thì Docker không cho xoá
+    step 80 "Xoá bộ nhớ đệm"
+    drop_cache all
+    step 95 "Xoá mã nguồn và cấu hình"
+    for i in $("$0" list); do drop_src "$i"; done
+    rmdir "$SRC" 2>/dev/null || true
+    rm -rf "$DIR" "$CONF"
+}
+
+remove_one() {
+    local a d gone=("$APP") left rebuild=""
+    left=$(grep -vxF -- "$APP" "$DONE")
+    for a in $left; do NEED=(); plan "$a"; [[ " ${NEED[*]} " != *" $APP "* ]] || fail "$a đang cần $APP. Gỡ $a trước"; done
+    for d in telephony payments; do          # app đi kèm, không còn ai cần thì gỡ luôn
+        grep -qxF "$d" <<<"$left" || continue
+        NEED=(); for a in $(grep -vxE "telephony|payments" <<<"$left"); do plan "$a"; done
+        [[ " ${NEED[*]-} " == *" $d "* ]] || { gone+=("$d"); left=$(grep -vxF "$d" <<<"$left" || true); }
+    done
+    if [ -z "$(grep -vx framework <<<"$left" || true)" ]; then remove_all; return; fi
+    backup
+    step 40 "Gỡ ${gone[*]} khỏi máy chủ"
+    for a in "${gone[@]}"; do
+        bench uninstall-app "$(field "$a" 2)" --yes --no-backup
+        if has "$LIST" "$a"; then rebuild=1; grep -vxF -- "$a" "$LIST" > "$LIST.moi" || true; mv "$LIST.moi" "$LIST"; fi
+        grep -vxF -- "$a" "$DONE" > "$DONE.moi" || true; mv "$DONE.moi" "$DONE"
+    done
+    if [ -n "$rebuild" ]; then
+        step 60 "Dựng lại máy chủ không có ${gone[*]}"
+        write_dockerfile "$LIST"; build_image
+        DC run --rm -T --no-deps backend bash -ec 'ls -1 apps > sites/apps.txt'
+        DC up -d
+        step 85 "Xoá bộ nhớ đệm"
+        for a in "${gone[@]}"; do drop_cache "$(field "$a" 2)"; drop_src "$a"; done
+    fi
+    DC up -d
+}
+
+if [ "$CMD" = remove ]; then
+    if [ "${3:-}" != --yes ]; then
+        trap - ERR; read -rp "Gỡ $APP và xoá dữ liệu của nó (có sao lưu trước vào $SRC/_sao-luu)? Gõ 'go' để đồng ý: " ok </dev/tty
+        [ "$ok" = go ] || { echo "Không gỡ gì."; exit 1; }
+        trap 'fail "bước \"$(cut -d"|" -f2 "$PROG" 2>/dev/null)\" không chạy được (dòng $LINENO)"' ERR
+    fi
+    step 2 "Chuẩn bị gỡ $APP"
+    docker info >/dev/null 2>&1 || fail "Docker chưa chạy"
+    if [ "$APP" = all ] || [ ! -s "$DONE" ]; then remove_all
+    elif ! has "$DONE" "$APP"; then fail "$APP chưa được cài"
+    elif [ "$APP" = framework ] && grep -qvx framework "$DONE"; then fail "các app khác đang chạy trên Frappe Framework. Gỡ chúng trước"
+    elif [ "$APP" = framework ]; then remove_all
+    else remove_one; fi
+    step 100 "Đã gỡ $APP"
+    exit 0
+fi
+
+step 2 "Kiểm tra máy"
+if ! docker compose version >/dev/null 2>&1 || ! docker buildx version >/dev/null 2>&1 || ! getent group docker | grep -qw "$USER"; then
+    step 3 "Cài Docker (cần mật khẩu máy tính)"
+    sudo pacman -S --needed --noconfirm docker docker-compose docker-buildx
+    sudo systemctl enable --now docker.socket
+    getent group docker | grep -qw "$USER" || sudo usermod -aG docker "$USER"
+    docker info >/dev/null 2>&1 || fail "đã cài Docker. Bấm Cài đặt lại một lần nữa để tiếp tục"
+fi
+docker info >/dev/null 2>&1 || fail "Docker chưa chạy"
+free=$(df -BG --output=avail "$(docker info -f '{{.DockerRootDir}}')" 2>/dev/null | tail -1 | tr -dc 0-9)
+[ "${free:-99}" -ge 12 ] || fail "cần khoảng 12 GB trống, máy còn $free GB"
+if ! DC ps -q frontend 2>/dev/null | grep -q . && ss -ltnH "sport = :$PORT" | grep -q .; then fail "cổng $PORT đang có chương trình khác dùng"; fi
+
+[ -f "$ENVF" ] || (umask 077; printf 'ADMIN_PASSWORD=%s\nDB_PASSWORD=%s\n' "$(openssl rand -hex 8)" "$(openssl rand -hex 16)" > "$ENVF")
+
+# thứ tự cài: app cần kèm đứng trước
+NEED=(); plan "$APP"
+cp "$LIST" "$LIST.moi" 2>/dev/null || : > "$LIST.moi"
+for a in "${NEED[@]}"; do [ "$(field "$a" 4)" = - ] || has "$LIST.moi" "$a" || echo "$a" >> "$LIST.moi"; done
+
+# clone mã nguồn; đã có thì giữ nguyên, không ghi đè phần đã sửa
+mkdir -p "$SRC"
+for a in $(cat "$LIST.moi"); do
+    [ -d "$SRC/$a/.git" ] && continue
+    step 5 "Clone $a từ GitHub về $SRC/$a"
+    rm -rf "$SRC/.$a.tai"
+    git clone --depth 1 --branch "$(field "$a" 3)" "$(field "$a" 4)" "$SRC/.$a.tai"
+    mv "$SRC/.$a.tai" "$SRC/$a"
+done
+
+if [ "$CMD" = ai ]; then
+    AI=$(command -v claude || echo "$HOME/.local/bin/claude")
+    flock -u 9; exec 9>&-
+    trap - ERR
+    [ -x "$AI" ] || { echo "Chưa có Claude Code, chạy bộ cài thẳng."; exec "$0" add "$APP"; }
+    step 8 "AI đang deploy $APP"
+    exec >/dev/tty 2>&1
+    if [ -d "$SRC/$APP" ]; then cd "$SRC/$APP"; else cd "$DIR"; fi
+    exec "$AI" --allowedTools "Bash(penta-frappe add:*)" "Bash(penta-frappe status)" "Bash(penta-frappe start)" -- "Deploy app Frappe '$APP' lên máy này giúp tôi. Trả lời bằng tiếng Việt, ngắn gọn.
+Mã nguồn đã clone sẵn ở $SRC (mỗi app một thư mục). Các app dùng chung một máy chủ Frappe chạy bằng Docker.
+1. Chạy nền lệnh: penta-frappe add $APP. Lệnh này dựng và khởi động, mất vài phút đến hơn mười phút. Tiến độ: $PROG. Nhật ký: $LOG. Chờ lệnh báo xong, không kiểm tra liên tục.
+2. Nếu lỗi: đọc nhật ký, tìm nguyên nhân, nói cho tôi biết rồi sửa và chạy lại. Nếu sửa mã trong $SRC/<app> thì phải git commit tại chỗ, vì bộ cài chỉ lấy phần đã commit. Không push.
+3. Không đụng vào container, volume hay image nào khác ngoài project Docker '$NAME'. Không xoá dữ liệu, không chạy penta-frappe remove.
+4. Xong thì kiểm tra $URL trả lời được, rồi cho tôi địa chỉ mở app và bảo tôi chạy: penta-frappe password để xem tài khoản. Không in mật khẩu ra."
+fi
+
+write_dockerfile "$LIST.moi"
+
+cat > "$DIR/compose.yaml" <<YAML
+# Tạo tự động bởi penta-frappe. Chỉ mở cho máy này (127.0.0.1). Không tự chạy khi bật máy, để nhẹ máy.
+x-app: &app
+  image: $NAME:latest
+  pull_policy: never
+  restart: "on-failure:5"
+  volumes: [ "sites:/home/frappe/frappe-bench/sites", "logs:/home/frappe/frappe-bench/logs" ]
+  depends_on: { db: { condition: service_healthy }, redis-cache: { condition: service_started }, redis-queue: { condition: service_started } }
+services:
+  backend: { <<: *app }
+  websocket: { <<: *app, command: [ node, /home/frappe/frappe-bench/apps/frappe/socketio.js ] }
+  queue-short: { <<: *app, command: bench worker --queue short,default }
+  queue-long: { <<: *app, command: "bench worker --queue long,default,short" }
+  scheduler: { <<: *app, command: bench schedule }
+  frontend:
+    <<: *app
+    command: nginx-entrypoint.sh
+    stop_signal: SIGQUIT
+    environment: { BACKEND: "backend:8000", SOCKETIO: "websocket:9000", FRAPPE_SITE_NAME_HEADER: $SITE, CLIENT_MAX_BODY_SIZE: 50m }
+    ports: [ "127.0.0.1:$PORT:8080" ]
+    depends_on: [ backend, websocket ]
+  db:
+    image: mariadb:11.8
+    restart: "on-failure:5"
+    command: [ --character-set-server=utf8mb4, --collation-server=utf8mb4_unicode_ci, --skip-character-set-client-handshake, --innodb-snapshot-isolation=OFF ]
+    environment: { MARIADB_ROOT_PASSWORD: "\${DB_PASSWORD}", MARIADB_AUTO_UPGRADE: 1 }
+    healthcheck: { test: [ CMD, healthcheck.sh, --connect, --innodb_initialized ], start_period: 300s, interval: 5s, timeout: 5s, retries: 60 }
+    volumes: [ "db:/var/lib/mysql" ]
+  redis-cache: { image: "redis:8.6-alpine", restart: "on-failure:5" }
+  redis-queue: { image: "redis:8.6-alpine", restart: "on-failure:5", volumes: [ "queue:/data" ] }
+volumes: { sites: {}, logs: {}, db: {}, queue: {} }
+YAML
+
+step 8 "Tải Frappe (lần đầu khoảng 1,6 GB)"
+docker image inspect "$BASE" >/dev/null 2>&1 || docker pull "$BASE"
+step 30 "Dựng $APP (vài phút)"
+build_image
+mv "$LIST.moi" "$LIST"
+
+step 65 "Khởi động cơ sở dữ liệu"
+DC up -d --wait db redis-cache redis-queue
+step 72 "Cấu hình máy chủ"
+DC run --rm -T --no-deps backend bash -ec '
+    ls -1 apps > sites/apps.txt
+    bench set-config -g db_host db; bench set-config -gp db_port 3306
+    bench set-config -g redis_cache redis://redis-cache:6379
+    bench set-config -g redis_queue redis://redis-queue:6379; bench set-config -g redis_socketio redis://redis-queue:6379
+    bench set-config -gp socketio_port 9000
+    bench set-config -g webserver_host backend; bench set-config -gp webserver_port 8000'
+if ! DC run --rm -T --no-deps backend test -f "sites/$SITE/penta-ok"; then
+    step 75 "Tạo cơ sở dữ liệu (vài phút)"
+    . "$ENVF"
+    DC run --rm -T --no-deps -e A="$ADMIN_PASSWORD" -e D="$DB_PASSWORD" backend bash -ec "
+        bench new-site --force --mariadb-user-host-login-scope='%' --admin-password=\"\$A\" --db-root-username=root --db-root-password=\"\$D\" --set-default $SITE
+        touch sites/$SITE/penta-ok"
+fi
+step 85 "Khởi động máy chủ"
+DC up -d
+for _ in $(seq 60); do up_http && break; sleep 3; done
+up_http || fail "máy chủ không trả lời ở $URL"
+have=$(bench list-apps | awk '{print $1}')
+for a in "${NEED[@]}"; do
+    d=$(field "$a" 2)
+    if ! grep -qx "$d" <<<"$have"; then step 90 "Cài $a vào máy chủ"; bench install-app "$d"; fi
+done
+step 96 "Cập nhật dữ liệu"
+bench migrate
+DC restart backend websocket queue-short queue-long scheduler
+for _ in $(seq 60); do up_http && break; sleep 2; done
+up_http || fail "máy chủ không trả lời sau khi cài"
+for a in framework "${NEED[@]}"; do has "$DONE" "$a" || echo "$a" >> "$DONE"; done
+docker image prune -f --filter "label=com.docker.compose.project=$NAME" >/dev/null 2>&1 || true
+step 100 "Xong"
+echo; "$0" password
