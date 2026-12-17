@@ -36,6 +36,9 @@ enum Msg {
 enum Job {
     Add { name: String, parts: Vec<String> },
     Start,
+    FrappeAdd { name: String, app: String, requires: String },
+    FrappeStart,
+    FrappeRemove { name: String, app: String },
 }
 
 struct Store {
@@ -81,10 +84,11 @@ impl Store {
             (Action::Desktop { .. }, Status::Ready) => ("Mở", false, "Đã cài"),
             (Action::Desktop { .. }, _) if app.repo.is_empty() => ("Cách cài", false, "Chưa có trên máy"),
             (Action::Desktop { .. }, _) => ("Tải về", true, ""),
-            (Action::Suite { .. }, Status::Ready) => ("Mở", false, "Đang chạy"),
-            (Action::Suite { .. }, Status::Stopped) => ("Khởi động", false, "Đã cài, đang dừng"),
+            (Action::Suite { .. } | Action::Frappe { .. }, Status::Ready) => ("Mở", false, "Đang chạy"),
+            (Action::Suite { .. } | Action::Frappe { .. }, Status::Stopped) => ("Khởi động", false, "Đã cài, đang dừng"),
             (Action::Suite { .. }, Status::Update) => ("Cập nhật", true, "Có bản mới"),
             (Action::Suite { .. }, _) if system::penta_suite().is_some() => ("Cài đặt", true, ""),
+            (Action::Frappe { .. }, _) if system::penta_frappe().is_some() => ("Cài đặt", true, ""),
             _ => ("Xem trên GitHub", false, ""),
         }
     }
@@ -117,6 +121,7 @@ impl Store {
             cover: cover.unwrap_or_default(),
             action: action.into(),
             main,
+            removable: matches!(app.action, Action::Frappe { .. }) && matches!(self.status(app), Status::Ready | Status::Stopped),
             installed: matches!(self.status(app), Status::Ready | Status::Stopped | Status::Update),
             note: if note.is_empty() && app.experimental { "Thử nghiệm".into() } else { note.into() },
             experimental: app.experimental,
@@ -223,6 +228,26 @@ fn render(ui: &AppWindow, s: &mut Store) {
             ui.set_dlg_body("App này chạy chung trong bộ Penta Business, nên toàn bộ dịch vụ đã cài của bộ sẽ được bật.".into());
             ui.set_dlg_ok("Khởi động".into());
         }
+        Some(Job::FrappeAdd { name, requires, .. }) => {
+            let with = if requires.is_empty() { String::new() } else { format!(" {requires} sẽ được cài kèm.") };
+            ui.set_dlg_title(format!("Cài {name}?").into());
+            ui.set_dlg_body(
+                format!("Store sẽ clone mã nguồn về thư mục ~/Frappe rồi mở Claude Code để AI deploy lên máy này.{with} Lần đầu tải khoảng 2 GB, chiếm khoảng 8 GB ổ đĩa và có tính lượt dùng AI. App và dữ liệu đã có được giữ nguyên.").into(),
+            );
+            ui.set_dlg_ok("Cài đặt".into());
+        }
+        Some(Job::FrappeStart) => {
+            ui.set_dlg_title("Khởi động Frappe?".into());
+            ui.set_dlg_body("Các app Frappe chạy chung một máy chủ, nên mọi app đã cài sẽ cùng được bật.".into());
+            ui.set_dlg_ok("Khởi động".into());
+        }
+        Some(Job::FrappeRemove { name, .. }) => {
+            ui.set_dlg_title(format!("Gỡ {name}?").into());
+            ui.set_dlg_body(
+                format!("{name} và dữ liệu của nó sẽ bị xoá, kèm mã nguồn đã tải và bộ nhớ đệm Docker. Dữ liệu được sao lưu trước vào ~/Frappe/_sao-luu. Nếu đây là app Frappe cuối cùng, cả máy chủ Frappe cũng được gỡ.").into(),
+            );
+            ui.set_dlg_ok("Gỡ cài đặt".into());
+        }
         None => {}
     }
 }
@@ -253,7 +278,7 @@ fn act(ui: &AppWindow, s: &mut Store, id: &str) {
         Action::Desktop { .. } => {
             report(ui, s, system::open_url(&format!("{}/releases", app.repo)), "Đang mở trang tải về…")
         }
-        Action::Suite { url, .. } if status == Status::Ready => {
+        Action::Suite { url, .. } | Action::Frappe { url, .. } if status == Status::Ready => {
             report(ui, s, system::open_url(url), &format!("Đang mở {}…", app.name))
         }
         Action::Suite { .. } if system::penta_suite().is_some() => {
@@ -273,8 +298,32 @@ fn act(ui: &AppWindow, s: &mut Store, id: &str) {
             });
             render(ui, s);
         }
+        Action::Frappe { app: key, .. } if system::penta_frappe().is_some() => {
+            if s.job_running {
+                toast(ui, s, "Đang có một việc chạy. Chờ xong rồi thử lại.");
+                return;
+            }
+            s.pending = Some(if status == Status::Stopped {
+                Job::FrappeStart
+            } else {
+                Job::FrappeAdd { name: app.name.clone(), app: key.clone(), requires: app.requires.clone() }
+            });
+            render(ui, s);
+        }
         _ => report(ui, s, system::open_url(&app.repo), "Đang mở GitHub…"),
     }
+}
+
+/// Bấm "Gỡ cài đặt": hỏi lại trước khi chạy.
+fn uninstall(ui: &AppWindow, s: &mut Store, id: &str) {
+    let Some(app) = s.catalog.get(id).cloned() else { return };
+    let Action::Frappe { app: key, .. } = &app.action else { return };
+    if s.job_running {
+        toast(ui, s, "Đang có một việc chạy. Chờ xong rồi thử lại.");
+        return;
+    }
+    s.pending = Some(Job::FrappeRemove { name: app.name.clone(), app: key.clone() });
+    render(ui, s);
 }
 
 fn run_job(tx: Sender<Msg>, job: Job) {
@@ -292,6 +341,27 @@ fn run_job(tx: Sender<Msg>, job: Job) {
                 let label = "Đang khởi động Penta Business".to_string();
                 let _ = tx.send(Msg::Job(format!("{label}…")));
                 (label, system::suite_start(), "Đã gửi lệnh khởi động. Dịch vụ cần một hai phút để sẵn sàng.".into())
+            }
+            Job::FrappeAdd { name, app, .. } => {
+                let label = format!("Đang cài {name}");
+                let _ = tx.send(Msg::Job(format!("{label}…")));
+                let r = system::frappe_add(app, |p| {
+                    let _ = tx.send(Msg::Job(format!("{label}: {p}")));
+                });
+                (label, r, format!("{name} đã cài xong. Tài khoản đăng nhập: chạy penta-frappe password"))
+            }
+            Job::FrappeRemove { name, app } => {
+                let label = format!("Đang gỡ {name}");
+                let _ = tx.send(Msg::Job(format!("{label}…")));
+                let r = system::frappe_remove(app, |p| {
+                    let _ = tx.send(Msg::Job(format!("{label}: {p}")));
+                });
+                (label, r, format!("Đã gỡ {name}."))
+            }
+            Job::FrappeStart => {
+                let label = "Đang khởi động Frappe".to_string();
+                let _ = tx.send(Msg::Job(format!("{label}…")));
+                (label, system::frappe_start(), "Đã gửi lệnh khởi động. Chờ khoảng một phút để sẵn sàng.".into())
             }
         };
         let _ = tx.send(Msg::Job(String::new()));
@@ -408,6 +478,7 @@ fn main() -> anyhow::Result<()> {
         ui.invoke_scroll_top();
     }));
     ui.on_act(with(act));
+    ui.on_uninstall(with(uninstall));
     ui.on_link(with(|ui, s, url| report(ui, s, system::open_url(url), "Đang mở trình duyệt…")));
     let back = with(|ui, s, _| {
         s.detail = None;

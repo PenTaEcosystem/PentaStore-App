@@ -29,6 +29,7 @@ Trường `action` quyết định nút chính:
 | --- | --- |
 | `desktop` | App có file `<id>.desktop` trên máy: mở được ngay. Chưa có thì mở trang tải về |
 | `suite` | Thành phần của Penta Business: cài bằng `penta-suite`, nhận biết đang chạy hay đang dừng qua cổng trong `url` |
+| `frappe` | App chạy trên máy chủ Frappe dùng chung: `penta-frappe ai <app>` clone mã về `~/Frappe/<app>` rồi mở AI để deploy |
 | `link` | Chưa cài tự động được: mở trang GitHub |
 
 ## Tự cập nhật thông tin

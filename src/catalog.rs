@@ -85,6 +85,8 @@ pub enum Action {
     Desktop { id: String },
     /// Thành phần của bộ Penta Business, cài bằng `penta-suite`
     Suite { parts: Vec<String>, url: String },
+    /// App chạy trên máy chủ Frappe dùng chung, cài bằng `penta-frappe add <app>`
+    Frappe { app: String, url: String },
     /// Chưa cài tự động được: mở trang GitHub
     Link,
 }

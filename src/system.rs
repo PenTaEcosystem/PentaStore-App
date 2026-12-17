@@ -28,6 +28,16 @@ pub fn penta_suite() -> Option<PathBuf> {
     Some(home().join(".local/bin/penta-suite")).filter(|p| p.exists())
 }
 
+pub fn penta_frappe() -> Option<PathBuf> {
+    Some(home().join(".local/bin/penta-frappe")).filter(|p| p.exists())
+}
+
+/// App đã cài vào máy chủ Frappe, mỗi dòng một app.
+fn frappe_has(app: &str) -> bool {
+    let text = std::fs::read_to_string(home().join(".local/share/penta/frappe/installed")).unwrap_or_default();
+    text.lines().any(|l| l.trim() == app)
+}
+
 /// Các phần của Penta Business đã cài ("2026-12-08 erpnext,chatwoot").
 fn installed_parts() -> Vec<String> {
     let text = std::fs::read_to_string(home().join(".local/share/penta/suites/business/installed")).unwrap_or_default();
@@ -73,6 +83,9 @@ pub fn status(app: &App) -> Status {
         Action::Link => Status::Unknown,
         Action::Desktop { id } if has_desktop(id) => Status::Ready,
         Action::Desktop { .. } => Status::Missing,
+        Action::Frappe { app, .. } if !frappe_has(app) => Status::Missing,
+        Action::Frappe { url, .. } if port_open(url) => Status::Ready,
+        Action::Frappe { .. } => Status::Stopped,
         Action::Suite { parts, url } => {
             let have = installed_parts();
             if !parts.iter().any(|p| have.contains(p)) {
@@ -109,9 +122,31 @@ pub fn launch_desktop(id: &str) -> Result<()> {
 /// Cài (hoặc cập nhật) các phần của Penta Business trong Konsole. Chặn tới khi xong.
 pub fn suite_add(parts: &[String], progress: impl Fn(String)) -> Result<()> {
     let have = installed_parts();
-    let file = home().join(".cache/penta-suite/business.progress");
+    let bin = penta_suite().context("máy chưa có penta-suite")?;
+    let args = format!("add business --with {}", merge_parts(&have, parts));
+    run_in_konsole(bin, "Penta Business", &args, ".cache/penta-suite/business.progress", "~/.cache/penta-suite/business.log", progress)
+}
+
+/// Clone mã về ~/Frappe/<app> rồi mở AI trong Konsole để deploy. Chặn tới khi đóng cửa sổ.
+pub fn frappe_add(app: &str, progress: impl Fn(String)) -> Result<()> {
+    let bin = penta_frappe().context("máy chưa có penta-frappe")?;
+    run_in_konsole(bin, "Frappe", &format!("ai {app}"), ".cache/penta-frappe/progress", "~/.cache/penta-frappe/install.log", progress)
+}
+
+/// Gỡ app khỏi máy chủ Frappe, kèm image và bộ nhớ đệm. Store đã hỏi người dùng nên truyền --yes.
+pub fn frappe_remove(app: &str, progress: impl Fn(String)) -> Result<()> {
+    let bin = penta_frappe().context("máy chưa có penta-frappe")?;
+    run_in_konsole(bin, "Frappe", &format!("remove {app} --yes"), ".cache/penta-frappe/progress", "~/.cache/penta-frappe/install.log", progress)
+}
+
+pub fn frappe_start() -> Result<()> {
+    konsole(penta_frappe().context("máy chưa có penta-frappe")?, "Frappe", "start", || {})
+}
+
+fn run_in_konsole(bin: PathBuf, title: &str, args: &str, file: &str, log: &str, progress: impl Fn(String)) -> Result<()> {
+    let file = home().join(file);
     let _ = std::fs::remove_file(&file);
-    suite_run(&format!("add business --with {}", merge_parts(&have, parts)), || {
+    konsole(bin, title, args, || {
         let line = std::fs::read_to_string(&file).unwrap_or_default();
         if let Some((pct, what)) = line.trim().split_once('|').filter(|(p, _)| *p != "err") {
             progress(format!("{pct}% · {what}"));
@@ -119,16 +154,16 @@ pub fn suite_add(parts: &[String], progress: impl Fn(String)) -> Result<()> {
     })?;
     let line = std::fs::read_to_string(&file).unwrap_or_default();
     if let Some(err) = line.strip_prefix("err|") {
-        bail!("{} (nhật ký: ~/.cache/penta-suite/business.log)", err.trim());
+        bail!("{} (nhật ký: {log})", err.trim());
     }
     if !line.starts_with("100|") {
-        bail!("cửa sổ cài bị đóng trước khi xong");
+        bail!("cửa sổ bị đóng trước khi xong");
     }
     Ok(())
 }
 
 pub fn suite_start() -> Result<()> {
-    suite_run("start business", || {})
+    konsole(penta_suite().context("máy chưa có penta-suite")?, "Penta Business", "start business", || {})
 }
 
 /// CRM thoại chạy bằng systemd, `penta-suite start` không bật nó.
@@ -148,12 +183,11 @@ fn has_key(env: &str, key: &str) -> bool {
     env.lines().filter_map(|l| l.split_once('=')).any(|(k, v)| k.trim() == key && !v.trim().trim_matches('"').is_empty())
 }
 
-fn suite_run(args: &str, tick: impl Fn()) -> Result<()> {
-    let suite = penta_suite().context("máy chưa có penta-suite")?;
+fn konsole(bin: PathBuf, title: &str, args: &str, tick: impl Fn()) -> Result<()> {
     let script = format!("\"$0\" {args}; echo; read -rp 'Nhấn Enter để đóng cửa sổ này...'");
     let mut child = Command::new("konsole")
-        .args(["--nofork", "--hide-menubar", "-p", "tabtitle=Penta Business", "-e", "bash", "-lc", &script])
-        .arg(suite)
+        .args(["--nofork", "--hide-menubar", "-p", &format!("tabtitle={title}"), "-e", "bash", "-lc", &script])
+        .arg(bin)
         .spawn()
         .context("không mở được Konsole")?;
     while child.try_wait()?.is_none() {

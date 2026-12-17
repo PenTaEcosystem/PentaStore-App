@@ -7,7 +7,7 @@ export struct AppItem {
     license: string, repo: string, site: string, requires: string,
     stars: string, pushed: string,
     icon: image, cover: image, has-cover: bool,
-    action: string, main: bool, installed: bool, note: string, experimental: bool,
+    action: string, main: bool, installed: bool, note: string, experimental: bool, removable: bool
 }
 export struct Section { title: string, key: string, apps: [AppItem] }
 export struct NavItem { key: string, label: string, count: int }
@@ -259,6 +259,7 @@ export component AppWindow inherits Window {
     callback open(string);
     callback back;
     callback act(string);
+    callback uninstall(string);
     callback search(string);
     callback link(string);
     callback other;
@@ -397,6 +398,7 @@ export component AppWindow inherits Window {
                                 alignment: start;
                                 spacing: 10px;
                                 Btn { text: root.detail.action; main: true; size: 40px; clicked => { root.act(root.detail.id); } }
+                                if root.detail.removable: Btn { text: "Gỡ cài đặt"; main: false; size: 40px; clicked => { root.uninstall(root.detail.id); } }
                                 if root.detail.site != "": Btn { text: "Trang chủ"; main: false; size: 40px; clicked => { root.link(root.detail.site); } }
                                 if root.detail.repo != "" && root.detail.action != "Xem trên GitHub": Btn { text: "GitHub"; main: false; size: 40px; clicked => { root.link(root.detail.repo); } }
                             }
